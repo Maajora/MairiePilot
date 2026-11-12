@@ -4,6 +4,8 @@ use crate::app::{App, Confirm, ConfirmAction, PersonaForm};
 use crate::finetune::{self, Example, JobStatus, Persona, TrainRequest, TEMPLATES};
 use eframe::egui::{self, RichText};
 use std::sync::atomic::Ordering;
+use crate::i18n::t;
+use crate::tr;
 
 impl PersonaForm {
     fn apply_template(&mut self, index: usize) {
@@ -48,10 +50,10 @@ impl App {
 
         theme::page(ui, |ui| {
             theme::eyebrow(ui, &p, "personas");
-            theme::title(ui, &p, "Personas & training", "Turn a general model into a specialist: a secretary, a support agent, an editor…");
+            theme::title(ui, &p, t("Personas & training"), t("Turn a general model into a specialist: a secretary, a support agent, an editor…"));
             if bases.is_empty() {
                 theme::card(ui, &p, |ui| {
-                    ui.label("Install a model first, on the “This PC & models” page.");
+                    ui.label(t("Install a model first, on the “This PC & models” page."));
                 });
                 return;
             }
@@ -72,7 +74,7 @@ impl App {
         if let Some(result) = self.persona_task.take() {
             match result {
                 Ok(persona) => {
-                    self.toast(format!("“{}” is ready — pick it in the chat's model list.", persona.display_name));
+                    self.toast(tr!("“{}” is ready — pick it in the chat's model list.", persona.display_name));
                     self.form.clear();
                     self.models_changed.store(true, Ordering::Relaxed);
                 }
@@ -81,7 +83,7 @@ impl App {
         }
         if let Some(result) = self.draft_task.take() {
             match result {
-                Ok(examples) if examples.is_empty() => self.toast("The model did not produce usable examples; try again."),
+                Ok(examples) if examples.is_empty() => self.toast(t("The model did not produce usable examples; try again.")),
                 Ok(examples) => self.form.examples.extend(examples),
                 Err(error) => self.toast(error),
             }
@@ -118,7 +120,7 @@ impl App {
         let mut delete = None;
         theme::card(ui, &p, |ui| {
             egui::Grid::new("personas").num_columns(4).spacing([22.0, 10.0]).show(ui, |ui| {
-                for heading in ["Name", "Built on", "Examples", ""] {
+                for heading in [t("Name"), t("Built on"), t("Examples"), ""] {
                     theme::small(ui, &p, heading);
                 }
                 ui.end_row();
@@ -134,13 +136,13 @@ impl App {
                     ui.label(RichText::new(persona.base.trim_start_matches("hf.co/")).size(13.0));
                     ui.label(persona.examples.len().to_string());
                     ui.horizontal(|ui| {
-                        if ui.small_button("Chat").clicked() {
+                        if ui.small_button(t("Chat")).clicked() {
                             chat_with = Some(format!("{}:latest", persona.name));
                         }
-                        if !persona.trained && ui.small_button("Edit").clicked() {
+                        if !persona.trained && ui.small_button(t("Edit")).clicked() {
                             edit = Some(persona.clone());
                         }
-                        if ui.small_button(RichText::new("Delete").color(p.bad)).clicked() {
+                        if ui.small_button(RichText::new(t("Delete")).color(p.bad)).clicked() {
                             delete = Some(persona.clone());
                         }
                     });
@@ -157,7 +159,7 @@ impl App {
             self.new_chat();
         }
         if let Some(persona) = delete {
-            self.confirm = Some(Confirm { question: format!("Delete “{}”?", persona.display_name), action: ConfirmAction::DeletePersona(persona.name) });
+            self.confirm = Some(Confirm { question: tr!("Delete “{}”?", persona.display_name), action: ConfirmAction::DeletePersona(persona.name) });
         }
     }
 
@@ -167,12 +169,12 @@ impl App {
         theme::card(ui, &p, |ui| {
             ui.horizontal(|ui| {
                 let heading = match &self.form.editing {
-                    Some(_) => format!("Edit “{}”", self.form.name),
-                    None => "New persona".to_string(),
+                    Some(_) => tr!("Edit “{}”", self.form.name),
+                    None => t("New persona").to_string(),
                 };
                 theme::h2(ui, &p, &heading);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Clear form").clicked() {
+                    if ui.small_button(t("Clear form")).clicked() {
                         self.form.clear();
                     }
                 });
@@ -182,11 +184,11 @@ impl App {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(half);
-                    theme::field_label(ui, &p, "Start from");
+                    theme::field_label(ui, &p, t("Start from"));
                     let mut chosen = self.form.template;
-                    egui::ComboBox::from_id_salt("template").width(half).selected_text(TEMPLATES[chosen].label).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("template").width(half).selected_text(t(TEMPLATES[chosen].label)).show_ui(ui, |ui| {
                         for (i, template) in TEMPLATES.iter().enumerate() {
-                            ui.selectable_value(&mut chosen, i, template.label);
+                            ui.selectable_value(&mut chosen, i, t(template.label));
                         }
                     });
                     if chosen != self.form.template {
@@ -195,14 +197,14 @@ impl App {
                 });
                 ui.vertical(|ui| {
                     ui.set_width(half);
-                    theme::field_label(ui, &p, "Name");
-                    ui.add(egui::TextEdit::singleline(&mut self.form.name).hint_text("e.g. Office secretary").desired_width(half));
+                    theme::field_label(ui, &p, t("Name"));
+                    ui.add(egui::TextEdit::singleline(&mut self.form.name).hint_text(t("e.g. Office secretary")).desired_width(half));
                 });
             });
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(half);
-                    theme::field_label(ui, &p, "Built on");
+                    theme::field_label(ui, &p, t("Built on"));
                     let current = bases.iter().position(|b| *b == self.form.base).unwrap_or(0);
                     egui::ComboBox::from_id_salt("persona_base").width(half).selected_text(&labels[current]).show_ui(ui, |ui| {
                         for (base, label) in bases.iter().zip(&labels) {
@@ -212,8 +214,8 @@ impl App {
                 });
                 ui.vertical(|ui| {
                     ui.set_width(half);
-                    theme::field_label(ui, &p, "Style");
-                    let style = |t: f64| if t <= 0.3 { "Precise and consistent" } else if t >= 0.8 { "Creative and varied" } else { "Balanced" };
+                    theme::field_label(ui, &p, t("Style"));
+                    let style = |warmth: f64| if warmth <= 0.3 { t("Precise and consistent") } else if warmth >= 0.8 { t("Creative and varied") } else { t("Balanced") };
                     egui::ComboBox::from_id_salt("temperature").width(half).selected_text(style(self.form.temperature)).show_ui(ui, |ui| {
                         for value in [0.2, 0.5, 0.9] {
                             ui.selectable_value(&mut self.form.temperature, value, style(value));
@@ -222,26 +224,26 @@ impl App {
                 });
             });
 
-            theme::field_label(ui, &p, "Instructions");
-            ui.add(egui::TextEdit::multiline(&mut self.form.system).hint_text("Describe the role: who it is, what it does, how it should write, what it must never do.").desired_rows(8).desired_width(f32::INFINITY));
+            theme::field_label(ui, &p, t("Instructions"));
+            ui.add(egui::TextEdit::multiline(&mut self.form.system).hint_text(t("Describe the role: who it is, what it does, how it should write, what it must never do.")).desired_rows(8).desired_width(f32::INFINITY));
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("example exchanges").monospace().size(12.0).color(p.faint));
-                theme::small(ui, &p, "— show it what a good answer looks like");
+                ui.label(RichText::new(t("example exchanges")).monospace().size(12.0).color(p.faint));
+                theme::small(ui, &p, t("— show it what a good answer looks like"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if self.draft_task.running() {
-                        theme::small(ui, &p, "Drafting… (up to a minute)");
+                        theme::small(ui, &p, t("Drafting… (up to a minute)"));
                         ui.spinner();
-                    } else if ui.small_button("Draft 6 with AI").on_hover_text("Let the model propose examples from the instructions; review and correct them before saving").clicked() {
+                    } else if ui.small_button(t("Draft 6 with AI")).on_hover_text(t("Let the model propose examples from the instructions; review and correct them before saving")).clicked() {
                         if self.form.system.trim().is_empty() {
-                            self.toast("Write the instructions first.");
+                            self.toast(t("Write the instructions first."));
                         } else {
                             let (model, system, existing) = (self.form.base.clone(), self.form.system.clone(), self.form.examples.clone());
                             self.draft_task.start(ui.ctx(), move || finetune::draft_examples(&model, &system, 6, &existing));
                         }
                     }
-                    if ui.small_button("Add example").clicked() {
+                    if ui.small_button(t("Add example")).clicked() {
                         self.form.examples.push(Example::default());
                     }
                 });
@@ -252,9 +254,9 @@ impl App {
                 egui::Frame::none().stroke(egui::Stroke::new(1.0_f32, p.line)).rounding(14.0).inner_margin(12.0).show(ui, |ui| {
                     ui.horizontal_top(|ui| {
                         let width = (ui.available_width() - 64.0) / 2.0;
-                        ui.add(egui::TextEdit::multiline(&mut example.user).hint_text("What someone asks").desired_rows(3).desired_width(width));
-                        ui.add(egui::TextEdit::multiline(&mut example.assistant).hint_text("The ideal answer").desired_rows(3).desired_width(width));
-                        if ui.small_button("×").on_hover_text("Remove example").clicked() {
+                        ui.add(egui::TextEdit::multiline(&mut example.user).hint_text(t("What someone asks")).desired_rows(3).desired_width(width));
+                        ui.add(egui::TextEdit::multiline(&mut example.assistant).hint_text(t("The ideal answer")).desired_rows(3).desired_width(width));
+                        if ui.small_button("×").on_hover_text(t("Remove example")).clicked() {
                             remove = Some(i);
                         }
                     });
@@ -268,8 +270,8 @@ impl App {
             ui.horizontal(|ui| {
                 if self.persona_task.running() {
                     ui.spinner();
-                    ui.label("Creating…");
-                } else if theme::primary(ui, &p, "Save persona", !self.form.name.trim().is_empty()).clicked() {
+                    ui.label(t("Creating…"));
+                } else if theme::primary(ui, &p, t("Save persona"), !self.form.name.trim().is_empty()).clicked() {
                     let persona = Persona {
                         name: self.form.editing.clone().unwrap_or_default(),
                         display_name: self.form.name.clone(),
@@ -281,7 +283,7 @@ impl App {
                     };
                     self.persona_task.start(ui.ctx(), move || finetune::save_persona(persona));
                 }
-                theme::small(ui, &p, "Ready in a few seconds. It then appears in the chat's model list.");
+                theme::small(ui, &p, t("Ready in a few seconds. It then appears in the chat's model list."));
             });
         });
     }
@@ -291,57 +293,57 @@ impl App {
         let ready = self.form.ready_examples();
         theme::card(ui, &p, |ui| {
             ui.horizontal(|ui| {
-                theme::h2(ui, &p, "Go further: train a model on your examples");
-                theme::tag(ui, "Experimental", p.muted, p.code);
+                theme::h2(ui, &p, t("Go further: train a model on your examples"));
+                theme::tag(ui, t("Experimental"), p.muted, p.code);
             });
-            theme::muted(ui, &p, "A persona tells a model how to behave. Training changes the model itself so the behaviour is built in — worth it when you have many examples (50 or more) of exactly how answers should look. It takes a while, and trains a smaller model than your chat model, so for most uses a persona on a larger model gives better answers.");
+            theme::muted(ui, &p, t("A persona tells a model how to behave. Training changes the model itself so the behaviour is built in — worth it when you have many examples (50 or more) of exactly how answers should look. It takes a while, and trains a smaller model than your chat model, so for most uses a persona on a larger model gives better answers."));
 
             if self.settings.remote() {
-                theme::muted(ui, &p, format!("Training runs on the computer that hosts the AI. Open LocalPilot on {} to train a model; personas can be created from here.", self.settings.remote_name));
+                theme::muted(ui, &p, tr!("Training runs on the computer that hosts the AI. Open LocalPilot on {} to train a model; personas can be created from here.", self.settings.remote_name));
                 return;
             }
             let Some(plan) = self.plan.clone() else {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label("Checking what this PC can train…");
+                    ui.label(t("Checking what this PC can train…"));
                 });
                 return;
             };
             egui::Grid::new("train_facts").num_columns(2).spacing([26.0, 6.0]).show(ui, |ui| {
-                theme::small(ui, &p, "Trains on");
+                theme::small(ui, &p, t("Trains on"));
                 ui.label(plan.device);
                 ui.end_row();
-                theme::small(ui, &p, "Python");
+                theme::small(ui, &p, t("Python"));
                 ui.label(match &plan.python {
-                    Some(version) => format!("Found ({version})"),
-                    None => "Not found — install Python 3.10 or newer from python.org".to_string(),
+                    Some(version) => tr!("Found ({})", version),
+                    None => t("Not found — install Python 3.10 or newer from python.org").to_string(),
                 });
                 ui.end_row();
-                theme::small(ui, &p, "Your examples");
-                ui.label(format!("{ready}{}", if ready < 8 { " (at least 8 needed)" } else if ready < 50 { " (more is better)" } else { "" }));
+                theme::small(ui, &p, t("Your examples"));
+                ui.label(format!("{ready}{}", if ready < 8 { t(" (at least 8 needed)") } else if ready < 50 { t(" (more is better)") } else { "" }));
                 ui.end_row();
             });
 
             let running = self.training.as_ref().is_some_and(|t| t.job.lock().unwrap().status == JobStatus::Running);
             if plan.recommended.is_none() {
-                theme::muted(ui, &p, "This PC does not have enough memory to train a model. Personas work on any PC.");
+                theme::muted(ui, &p, t("This PC does not have enough memory to train a model. Personas work on any PC."));
             } else {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     egui::ComboBox::from_id_salt("train_base").width(230.0).selected_text(self.form.train_base.split('/').next_back().unwrap_or("")).show_ui(ui, |ui| {
                         for (repo, fits) in &plan.bases {
                             let short = repo.split('/').next_back().unwrap_or(repo);
-                            let label = if *fits { short.to_string() } else { format!("{short} — too large to train on this PC") };
+                            let label = if *fits { short.to_string() } else { tr!("{} — too large to train on this PC", short) };
                             ui.add_enabled_ui(*fits, |ui| ui.selectable_value(&mut self.form.train_base, repo.to_string(), label));
                         }
                     });
-                    egui::ComboBox::from_id_salt("epochs").width(100.0).selected_text(format!("{} passes", self.form.train_epochs)).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("epochs").width(100.0).selected_text(tr!("{} passes", self.form.train_epochs)).show_ui(ui, |ui| {
                         for passes in [2u32, 3, 5] {
-                            ui.selectable_value(&mut self.form.train_epochs, passes, format!("{passes} passes"));
+                            ui.selectable_value(&mut self.form.train_epochs, passes, tr!("{} passes", passes));
                         }
                     });
                     let can_start = plan.python.is_some() && ready >= 8 && !running && !self.form.name.trim().is_empty();
-                    if theme::primary(ui, &p, "Start training", can_start).clicked() {
+                    if theme::primary(ui, &p, t("Start training"), can_start).clicked() {
                         let request = TrainRequest {
                             display_name: self.form.name.clone(),
                             base_repo: self.form.train_base.clone(),
@@ -359,9 +361,9 @@ impl App {
                     }
                 });
                 if plan.slow {
-                    theme::small(ui, &p, "Without a supported GPU, training runs on the processor and can take hours.");
+                    theme::small(ui, &p, t("Without a supported GPU, training runs on the processor and can take hours."));
                 }
-                theme::small(ui, &p, "The first run downloads the training tools (about 1 GB) and the base model. Uses the name, instructions and examples from the form above.");
+                theme::small(ui, &p, t("The first run downloads the training tools (about 1 GB) and the base model. Uses the name, instructions and examples from the form above."));
             }
 
             let mut dismiss = false;
@@ -374,12 +376,12 @@ impl App {
                         let bar = egui::ProgressBar::new(job.percent.unwrap_or(0.0) / 100.0).desired_height(6.0).fill(p.accent).animate(job.percent.is_none());
                         ui.add(bar);
                         ui.horizontal(|ui| {
-                            let mut line = job.phase.clone();
+                            let mut line = crate::i18n::t_dyn(&job.phase).into_owned();
                             if job.phase == "Training" && !job.detail.is_empty() {
                                 line.push_str(&format!(" · {}", job.detail));
                             }
                             theme::small(ui, &p, line);
-                            if ui.small_button("Cancel").clicked() {
+                            if ui.small_button(t("Cancel")).clicked() {
                                 training.cancel.store(true, Ordering::Relaxed);
                             }
                         });
@@ -387,19 +389,19 @@ impl App {
                     }
                     JobStatus::Done => {
                         ui.horizontal(|ui| {
-                            theme::tag(ui, "Finished", p.good, p.good.gamma_multiply(0.16));
-                            ui.label(format!("“{}” is ready — pick it in the chat's model list.", job.display_name));
+                            theme::tag(ui, t("Finished"), p.good, p.good.gamma_multiply(0.16));
+                            ui.label(tr!("“{}” is ready — pick it in the chat's model list.", job.display_name));
                             dismiss = ui.small_button("OK").clicked();
                         });
                     }
                     JobStatus::Failed(error) => {
-                        ui.label(RichText::new(format!("Training failed: {error}")).color(p.bad));
+                        ui.label(RichText::new(tr!("Training failed: {}", error)).color(p.bad));
                         log_box(ui, &p, &job.log, 20);
-                        dismiss = ui.small_button("Dismiss").clicked();
+                        dismiss = ui.small_button(t("Dismiss")).clicked();
                     }
                     JobStatus::Cancelled => {
                         ui.horizontal(|ui| {
-                            theme::muted(ui, &p, "Training was cancelled.");
+                            theme::muted(ui, &p, t("Training was cancelled."));
                             dismiss = ui.small_button("OK").clicked();
                         });
                     }

@@ -8,6 +8,8 @@ use egui_commonmark::CommonMarkViewer;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::Ordering;
+use crate::i18n::t;
+use crate::tr;
 
 const SUGGESTIONS: &[&str] = &[
     "Draft a polite email postponing a meeting to next week",
@@ -26,12 +28,12 @@ impl App {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.28);
                 theme::eyebrow(ui, &p, "localpilot");
-                ui.label(RichText::new("Your AI, on your own PC.").size(44.0));
+                ui.label(RichText::new(t("Your AI, on your own PC.")).size(44.0));
                 ui.add_space(4.0);
                 ui.set_max_width(520.0);
-                theme::muted(ui, &p, "A private AI assistant that runs entirely on this computer. First, let's look at your PC and install the model that suits it best.");
+                theme::muted(ui, &p, t("A private AI assistant that runs entirely on this computer. First, let's look at your PC and install the model that suits it best."));
                 ui.add_space(10.0);
-                if theme::primary(ui, &p, "Check this PC", true).clicked() {
+                if theme::primary(ui, &p, t("Check this PC"), true).clicked() {
                     self.view = View::Pc;
                 }
             });
@@ -57,20 +59,20 @@ impl App {
                     }
                 });
                 ui.add_space(8.0);
-                ui.checkbox(&mut self.settings.use_knowledge, "Use my documents").on_hover_text("Search your document folders for relevant passages before answering");
-                ui.checkbox(&mut self.settings.thinking, "Think longer").on_hover_text("Let the model reason step by step first (slower, better on hard questions)");
+                ui.checkbox(&mut self.settings.use_knowledge, t("Use my documents")).on_hover_text(t("Search your document folders for relevant passages before answering"));
+                ui.checkbox(&mut self.settings.thinking, t("Think longer")).on_hover_text(t("Let the model reason step by step first (slower, better on hard questions)"));
                 if self.settings.openproject_enabled {
-                    theme::tag(ui, "OpenProject connected", p.good, p.good.gamma_multiply(0.16));
+                    theme::tag(ui, t("OpenProject connected"), p.good, p.good.gamma_multiply(0.16));
                 }
                 if self.settings.remote() {
-                    ui.label(RichText::new("organisation account").monospace().size(11.5).color(p.faint)).on_hover_text("You are signed in to your organisation's server. Its administrators can read the conversations you have while signed in.");
+                    ui.label(RichText::new(t("organisation account")).monospace().size(11.5).color(p.faint)).on_hover_text(t("You are signed in to your organisation's server. Its administrators can read the conversations you have while signed in."));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let has_messages = self.chat.as_ref().is_some_and(|c| !c.messages.is_empty());
                     if self.calendar.task.running() {
-                        theme::small(ui, &p, "Reading the events…");
+                        theme::small(ui, &p, t("Reading the events…"));
                         ui.spinner();
-                    } else if ui.add_enabled(has_messages && self.live.is_none(), egui::Button::new("Add to calendar")).on_hover_text("Find the events in this conversation — a photo of a timetable, a message with dates — and put them in your calendar").clicked() {
+                    } else if ui.add_enabled(has_messages && self.live.is_none(), egui::Button::new(t("Add to calendar"))).on_hover_text(t("Find the events in this conversation — a photo of a timetable, a message with dates — and put them in your calendar")).clicked() {
                         let (model, messages) = (self.settings.default_model.clone(), self.chat.as_ref().map(|c| c.messages.clone()).unwrap_or_default());
                         self.calendar.task.start(ui.ctx(), move || calendar::extract(&model, &messages));
                     }
@@ -97,7 +99,7 @@ impl App {
                                     let size = texture.size_vec2();
                                     ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(texture.id(), size)).fit_to_exact_size(egui::vec2(56.0 * size.x / size.y, 56.0)).rounding(8.0));
                                 }
-                                if ui.small_button("×").on_hover_text("Remove this picture").clicked() {
+                                if ui.small_button("×").on_hover_text(t("Remove this picture")).clicked() {
                                     remove = Some(i);
                                 }
                             }
@@ -107,8 +109,8 @@ impl App {
                         }
                     }
                     ui.horizontal(|ui| {
-                        if ui.small_button("+").on_hover_text("Attach a picture (or drop one onto the window)").clicked() {
-                            if let Some(files) = rfd::FileDialog::new().set_title("Choose a picture").add_filter("Pictures", &["png", "jpg", "jpeg", "webp"]).pick_files() {
+                        if ui.small_button("+").on_hover_text(t("Attach a picture (or drop one onto the window)")).clicked() {
+                            if let Some(files) = rfd::FileDialog::new().set_title(t("Choose a picture")).add_filter(t("Pictures"), &["png", "jpg", "jpeg", "webp"]).pick_files() {
                                 for file in files {
                                     self.attach_image(&file);
                                 }
@@ -125,7 +127,7 @@ impl App {
                         let can_send = !self.input.trim().is_empty() || !self.attachments.is_empty();
                         let edit = egui::TextEdit::multiline(&mut self.input)
                             .id(input_id)
-                            .hint_text("Message your assistant…")
+                            .hint_text(t("Message your assistant…"))
                             .desired_rows(1)
                             .desired_width(ui.available_width() - button_width - 8.0)
                             .frame(false);
@@ -136,12 +138,12 @@ impl App {
                         }
                         ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
                             if generating {
-                                if ui.button("Stop").clicked() {
+                                if ui.button(t("Stop")).clicked() {
                                     if let Some(live) = &self.live {
                                         live.cancel.store(true, Ordering::Relaxed);
                                     }
                                 }
-                            } else if theme::primary(ui, &p, "Send", can_send).clicked() {
+                            } else if theme::primary(ui, &p, t("Send"), can_send).clicked() {
                                 send_now = true;
                             }
                         });
@@ -156,9 +158,9 @@ impl App {
             if empty && self.live.is_none() {
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() * 0.26);
-                    theme::eyebrow(ui, &p, "local assistant");
-                    ui.label(RichText::new("How can I help?").size(44.0));
-                    ui.label(RichText::new("Everything stays on this computer.").size(20.0).color(p.faint));
+                    theme::eyebrow(ui, &p, t("local assistant"));
+                    ui.label(RichText::new(t("How can I help?")).size(44.0));
+                    ui.label(RichText::new(t("Everything stays on this computer.")).size(20.0).color(p.faint));
                     ui.add_space(12.0);
                     for suggestion in SUGGESTIONS {
                         if ui.button(*suggestion).clicked() {
@@ -200,7 +202,7 @@ impl App {
 
     fn attach_image(&mut self, path: &Path) {
         if self.attachments.len() >= 4 {
-            self.toast("Four pictures per message at most.");
+            self.toast(t("Four pictures per message at most."));
             return;
         }
         match chat::prepare_image(path) {
@@ -215,7 +217,7 @@ impl App {
         let p = self.palette;
         if let Some(result) = self.calendar.task.take() {
             match result {
-                Ok(events) if events.is_empty() => self.toast("No events found in this conversation."),
+                Ok(events) if events.is_empty() => self.toast(t("No events found in this conversation.")),
                 Ok(events) => {
                     self.calendar.events = events.into_iter().map(|e| (true, e)).collect();
                     self.calendar.open = true;
@@ -228,12 +230,12 @@ impl App {
         }
         let mut close = false;
         let mut export: Option<bool> = None; // Some(true) = open in the calendar app, Some(false) = save a file
-        egui::Window::new("Add to calendar").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).frame(egui::Frame::window(&ctx.style()).inner_margin(20.0)).show(ctx, |ui| {
-            theme::muted(ui, &p, "Check what the model read, correct anything, and untick what you do not want.");
+        egui::Window::new(t("Add to calendar")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).frame(egui::Frame::window(&ctx.style()).inner_margin(20.0)).show(ctx, |ui| {
+            theme::muted(ui, &p, t("Check what the model read, correct anything, and untick what you do not want."));
             ui.add_space(4.0);
             egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
                 egui::Grid::new("events").num_columns(7).spacing([8.0, 8.0]).show(ui, |ui| {
-                    for heading in ["", "Title", "Date", "Start", "End", "Place", "Weekly"] {
+                    for heading in ["", t("Title"), t("Date"), t("Start"), t("End"), t("Place"), t("Weekly")] {
                         theme::small(ui, &p, heading);
                     }
                     ui.end_row();
@@ -261,24 +263,24 @@ impl App {
             // they are handed to the calendar app as a file.
             let direct = self.calendar_is_direct();
             let target = match crate::calendar_tools::source() {
-                Some(crate::calendar_tools::Source::Cloud(provider)) if direct => format!("my {} calendar", provider.label()),
+                Some(crate::calendar_tools::Source::Cloud(provider)) if direct => tr!("my {} calendar", provider.label()),
                 Some(crate::calendar_tools::Source::Mac) if direct && !self.settings.calendar_name.is_empty() => format!("“{}”", self.settings.calendar_name),
-                _ => "my calendar".to_string(),
+                _ => t("my calendar").to_string(),
             };
             ui.horizontal(|ui| {
-                let hint = if direct { "Adds them to your calendar now" } else { "Opens them in this computer's calendar app (Apple Calendar, Outlook…), which asks you to confirm" };
-                if theme::primary(ui, &p, &format!("Add {chosen} to {target}"), valid).on_hover_text(hint).clicked() {
+                let hint = if direct { t("Adds them to your calendar now") } else { t("Opens them in this computer's calendar app (Apple Calendar, Outlook…), which asks you to confirm") };
+                if theme::primary(ui, &p, &tr!("Add {} to {}", chosen, target), valid).on_hover_text(hint).clicked() {
                     export = Some(true);
                 }
-                if ui.add_enabled(valid, egui::Button::new("Save as a file…")).on_hover_text("For Google Calendar on the web: Settings → Import & export → Import").clicked() {
+                if ui.add_enabled(valid, egui::Button::new(t("Save as a file…"))).on_hover_text(t("For Google Calendar on the web: Settings → Import & export → Import")).clicked() {
                     export = Some(false);
                 }
-                if ui.button("Close").clicked() {
+                if ui.button(t("Close")).clicked() {
                     close = true;
                 }
             });
             if !direct {
-                theme::small(ui, &p, "For Google Calendar, save the file, then in Google Calendar open Settings → Import & export and choose it.");
+                theme::small(ui, &p, t("For Google Calendar, save the file, then in Google Calendar open Settings → Import & export and choose it."));
             }
         });
         if let Some(open_app) = export {
@@ -298,14 +300,14 @@ impl App {
                     }
                 }
                 match failure {
-                    None => Ok(format!("{added} added to your calendar.")),
-                    Some(error) => Err(format!("{added} of {} added, then: {error}", events.len())),
+                    None => Ok(tr!("{} added to your calendar.", added)),
+                    Some(error) => Err(tr!("{} of {} added, then: {}", added, events.len(), error)),
                 }
             } else if open_app {
-                calendar::write_file(&events).and_then(|path| open::that(&path).map_err(|e| format!("Could not open the calendar app: {e}"))).map(|_| "Sent to your calendar app — confirm there.".to_string())
+                calendar::write_file(&events).and_then(|path| open::that(&path).map_err(|e| tr!("Could not open the calendar app: {}", e))).map(|_| t("Sent to your calendar app — confirm there.").to_string())
             } else {
-                match rfd::FileDialog::new().set_title("Save calendar file").set_file_name("events.ics").save_file() {
-                    Some(path) => std::fs::write(&path, calendar::to_ics(&events)).map_err(|e| e.to_string()).map(|_| "Calendar file saved.".to_string()),
+                match rfd::FileDialog::new().set_title(t("Save calendar file")).set_file_name("events.ics").save_file() {
+                    Some(path) => std::fs::write(&path, calendar::to_ics(&events)).map_err(|e| e.to_string()).map(|_| t("Calendar file saved.").to_string()),
                     None => return,
                 }
             };
@@ -328,7 +330,7 @@ impl App {
             return;
         }
         if text.is_empty() {
-            text = "Here is a picture. Tell me what it shows.".to_string();
+            text = t("Here is a picture. Tell me what it shows.").to_string();
         }
         let model = self.settings.default_model.clone();
         let mut chat = self.chat.take().unwrap_or_else(|| chat::new_chat(&text, &model));
@@ -358,7 +360,7 @@ impl App {
             chat.messages.push(message);
         }
         if let Some(error) = error {
-            self.toast(format!("The assistant could not answer: {error}"));
+            self.toast(tr!("The assistant could not answer: {}", error));
         }
         self.chats = chat::list();
     }
@@ -376,7 +378,7 @@ impl App {
         show_message(ui, &p, &mut self.markdown, &mut self.thumbnails, &partial, true);
         if let Some(name) = &state.running {
             let step = Step { name: name.clone(), ..Default::default() };
-            theme::small(ui, &p, format!("…  {}", step.label().replace("Looked up", "Looking up").replace("Read", "Reading")));
+            theme::small(ui, &p, format!("…  {}", crate::i18n::t_dyn(step.label())));
         }
 
         // A change in OpenProject waits here for the user's decision.
@@ -385,12 +387,12 @@ impl App {
             egui::Frame::none().fill(p.surface).stroke(egui::Stroke::new(1.0_f32, p.line)).rounding(18.0).inner_margin(18.0).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let question = match approval.name.as_str() {
-                    "create_work_package" => "Create this work package in OpenProject?",
-                    "add_comment" => "Post this comment in OpenProject?",
-                    "calendar_create_event" => "Add this event to your calendar?",
-                    "calendar_update_event" => "Change this event in your calendar?",
-                    "calendar_delete_event" => "Delete this event from your calendar?",
-                    _ => "Allow this action?",
+                    "create_work_package" => t("Create this work package in OpenProject?"),
+                    "add_comment" => t("Post this comment in OpenProject?"),
+                    "calendar_create_event" => t("Add this event to your calendar?"),
+                    "calendar_update_event" => t("Change this event in your calendar?"),
+                    "calendar_delete_event" => t("Delete this event from your calendar?"),
+                    _ => t("Allow this action?"),
                 };
                 ui.label(RichText::new(question).strong());
                 egui::Grid::new("approval_args").num_columns(2).spacing([14.0, 4.0]).show(ui, |ui| {
@@ -404,10 +406,10 @@ impl App {
                     }
                 });
                 ui.horizontal(|ui| {
-                    if theme::primary(ui, &p, "Approve", true).clicked() {
+                    if theme::primary(ui, &p, t("Approve"), true).clicked() {
                         decision = Some(true);
                     }
-                    if ui.button("Decline").clicked() {
+                    if ui.button(t("Decline")).clicked() {
                         decision = Some(false);
                     }
                 });
@@ -415,7 +417,7 @@ impl App {
         } else if state.content.is_empty() && state.running.is_none() {
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(14.0).color(p.accent));
-                theme::small(ui, &p, if state.thinking.is_empty() { "Working…" } else { "Reasoning…" });
+                theme::small(ui, &p, if state.thinking.is_empty() { t("Working…") } else { t("Reasoning…") });
             });
         }
         if let Some(approved) = decision {
@@ -447,7 +449,7 @@ fn show_message(ui: &mut egui::Ui, p: &Palette, markdown: &mut egui_commonmark::
     }
 
     if !message.thinking.is_empty() {
-        egui::CollapsingHeader::new(RichText::new(if streaming && message.content.is_empty() { "Reasoning…" } else { "Reasoning" }).size(13.0).color(p.muted))
+        egui::CollapsingHeader::new(RichText::new(if streaming && message.content.is_empty() { t("Reasoning…") } else { t("Reasoning") }).size(13.0).color(p.muted))
             .id_salt("thinking")
             .show(ui, |ui| {
                 ui.add(egui::Label::new(RichText::new(message.thinking.trim()).size(13.0).color(p.muted)).wrap());
@@ -455,9 +457,9 @@ fn show_message(ui: &mut egui::Ui, p: &Palette, markdown: &mut egui_commonmark::
     }
     for step in &message.steps {
         if step.ok {
-            theme::small(ui, p, format!("✓  {}", step.label()));
+            theme::small(ui, p, format!("✓  {}", crate::i18n::t_dyn(step.label())));
         } else {
-            ui.label(RichText::new(format!("✕  {} — {}", step.label(), step.error)).size(13.0).color(p.bad));
+            ui.label(RichText::new(format!("✕  {} — {}", crate::i18n::t_dyn(step.label()), crate::i18n::t_dyn(&step.error))).size(13.0).color(p.bad));
         }
     }
     if !message.content.is_empty() {
@@ -471,7 +473,7 @@ fn show_message(ui: &mut egui::Ui, p: &Palette, markdown: &mut egui_commonmark::
     if has_meta {
         ui.horizontal_wrapped(|ui| {
             if !message.sources.is_empty() {
-                theme::small(ui, p, "From your documents:");
+                theme::small(ui, p, t("From your documents:"));
                 for file in &message.sources {
                     let name = Path::new(file).file_name().unwrap_or_default().to_string_lossy().to_string();
                     egui::Frame::none().fill(p.code).rounding(99.0).inner_margin(Margin::symmetric(8.0, 1.0)).show(ui, |ui| {
@@ -480,10 +482,10 @@ fn show_message(ui: &mut egui::Ui, p: &Palette, markdown: &mut egui_commonmark::
                 }
             }
             if let Some(speed) = message.speed {
-                theme::small(ui, p, format!("{speed} tokens/s"));
+                theme::small(ui, p, tr!("{} tokens/s", speed));
             }
             if message.stopped {
-                theme::small(ui, p, "Stopped");
+                theme::small(ui, p, t("Stopped"));
             }
         });
     }

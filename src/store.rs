@@ -48,6 +48,8 @@ pub fn remove(name: &str) {
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    /// Interface language: "en" or "fr".
+    pub language: String,
     pub ollama_url: String,
     pub default_model: String,
     pub embed_model: String,
@@ -81,6 +83,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: "en".into(),
             ollama_url: LOCAL_OLLAMA.into(),
             default_model: String::new(),
             embed_model: "nomic-embed-text".into(),

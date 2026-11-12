@@ -5,6 +5,7 @@
 //! for offline use and can be refreshed from the interface.
 use crate::hardware::{estimate_speed, Accelerator, Profile};
 use crate::store;
+use crate::tr;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -258,19 +259,13 @@ pub fn recommend(profile: &Profile, catalog: &Catalog, focus: Focus) -> Recommen
 
     let share = |o: &Choice| ((o.need_gb / budget) * 100.0).round();
     if let Some(o) = recommended.as_mut() {
-        o.why = format!(
-            "Uses about {}% of the memory available for AI, leaving room for your other apps, at an estimated {} tokens/s.",
-            share(o), o.speed
-        );
+        o.why = tr!("Uses about {}% of the memory available for AI, leaving room for your other apps, at an estimated {} tokens/s.", share(o), o.speed);
     }
     if let Some(o) = quality.as_mut() {
-        o.why = format!(
-            "The most capable model that fits ({}% of available memory). Slower, at an estimated {} tokens/s; close other heavy apps while using it.",
-            share(o), o.speed
-        );
+        o.why = tr!("The most capable model that fits ({}% of available memory). Slower, at an estimated {} tokens/s; close other heavy apps while using it.", share(o), o.speed);
     }
     if let Some(o) = fastest.as_mut() {
-        o.why = format!("Small and quick (estimated {} tokens/s). Good for short tasks or when the PC is busy.", o.speed);
+        o.why = tr!("Small and quick (estimated {} tokens/s). Good for short tasks or when the PC is busy.", o.speed);
     }
 
     let mut shown: HashSet<String> = [&recommended, &quality, &fastest].iter().filter_map(|o| o.as_ref().map(|c| c.repo.clone())).collect();

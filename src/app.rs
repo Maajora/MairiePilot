@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use crate::i18n::t;
+use crate::tr;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum View {
@@ -216,6 +218,7 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = store::settings();
+        crate::i18n::set(crate::i18n::Language::from_code(&settings.language));
         theme::install_fonts(&cc.egui_ctx);
         let app = Self {
             view: View::Chat,
@@ -329,7 +332,8 @@ impl App {
     }
 
     pub fn toast(&mut self, text: impl Into<String>) {
-        self.toast = Some((text.into(), Instant::now()));
+        // Messages from other parts of the app are translated when they are known phrases.
+        self.toast = Some((crate::i18n::t_dyn(&text.into()).into_owned(), Instant::now()));
     }
 
     pub fn refresh_runtime(&self, ctx: &egui::Context) {
@@ -382,8 +386,8 @@ impl App {
         if self.signin.running() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Finish signing in in your browser…");
-                if ui.small_button("Cancel").clicked() {
+                ui.label(t("Finish signing in in your browser…"));
+                if ui.small_button(t("Cancel")).clicked() {
                     self.signin_cancel.store(true, Ordering::Relaxed);
                 }
             });
@@ -396,13 +400,13 @@ impl App {
                 if !ready {
                     missing.push(provider.label());
                 }
-                if ui.add_enabled(ready, egui::Button::new(format!("Sign in with {}", provider.label()))).clicked() {
+                if ui.add_enabled(ready, egui::Button::new(tr!("Sign in with {}", provider.label()))).clicked() {
                     self.start_sign_in(ui.ctx(), provider, for_mail);
                 }
             }
         });
         if !missing.is_empty() {
-            theme::small(ui, &p, format!("{} sign-in needs a one-time setup first: see Settings → Sign-in setup.", missing.join(" and ")));
+            theme::small(ui, &p, tr!("{} sign-in needs a one-time setup first: see Settings → Sign-in setup.", missing.join(t(" and "))));
         }
     }
 
@@ -423,7 +427,7 @@ impl App {
     pub fn model_label(&self, name: &str) -> String {
         let bare = name.trim_end_matches(":latest");
         if let Some(persona) = self.personas.iter().find(|p| p.name == bare) {
-            return format!("{} ({})", persona.display_name, if persona.trained { "trained" } else { "persona" });
+            return format!("{} ({})", persona.display_name, if persona.trained { t("trained") } else { t("persona") });
         }
         bare.trim_start_matches("hf.co/").to_string()
     }
@@ -435,7 +439,7 @@ impl App {
     /// Start downloading a model; progress is shown wherever the model is listed.
     pub fn start_pull(&mut self, ctx: &egui::Context, name: String) {
         let cancel = Arc::new(AtomicBool::new(false));
-        self.pulls.lock().unwrap().insert(name.clone(), Pull { done: 0, total: 0, step: "Starting…".into(), state: PullState::Downloading, cancel: cancel.clone() });
+        self.pulls.lock().unwrap().insert(name.clone(), Pull { done: 0, total: 0, step: t("Starting…").into(), state: PullState::Downloading, cancel: cancel.clone() });
         let (pulls, changed, ctx) = (self.pulls.clone(), self.models_changed.clone(), ctx.clone());
         std::thread::spawn(move || {
             let result = ollama::pull(&name, &cancel, |done, total, step| {
@@ -452,7 +456,7 @@ impl App {
                     if let Some(pull) = pulls.get_mut(&name) {
                         let lower = error.to_lowercase();
                         pull.state = PullState::Failed(if lower.contains("newer version") || lower.contains("unknown model architecture") || lower.contains("unsupported") {
-                            format!("Your Ollama version cannot run this model yet. Update Ollama, or pick another model. ({error})")
+                            tr!("Your Ollama version cannot run this model yet. Update Ollama, or pick another model. ({})", error)
                         } else {
                             error
                         });
@@ -524,7 +528,7 @@ impl App {
                             Err(error) => self.toast(error),
                         }
                     }
-                    self.toast(format!("Signed in as {}.", who.email));
+                    self.toast(tr!("Signed in as {}.", who.email));
                 }
                 Err(error) => self.toast(error),
             }
@@ -543,7 +547,7 @@ impl App {
         if let Some(result) = self.catalog_task.take() {
             match result {
                 Ok(catalog) => {
-                    self.toast(format!("Catalog updated: {} models.", catalog.models.len()));
+                    self.toast(tr!("Catalog updated: {} models.", catalog.models.len()));
                     self.catalog = catalog;
                     self.recompute_recommendation();
                 }
@@ -573,21 +577,21 @@ impl App {
                     ui.label(RichText::new("LocalPilot").size(17.0).color(Color32::from_rgb(0xf5, 0xf5, 0xf7)));
                 });
                 ui.add_space(12.0);
-                let new_chat = egui::Button::new(RichText::new("New chat").color(Color32::from_rgb(0x1d, 0x1d, 0x1f))).fill(Color32::from_rgb(0xf5, 0xf5, 0xf7)).stroke(egui::Stroke::NONE).rounding(99.0);
+                let new_chat = egui::Button::new(RichText::new(t("New chat")).color(Color32::from_rgb(0x1d, 0x1d, 0x1f))).fill(Color32::from_rgb(0xf5, 0xf5, 0xf7)).stroke(egui::Stroke::NONE).rounding(99.0);
                 if ui.add_sized([ui.available_width(), 32.0], new_chat).clicked() {
                     self.new_chat();
                 }
                 ui.add_space(10.0);
 
                 let items = [
-                    (View::Chat, "Chat"),
-                    (View::Mail, "Mail"),
-                    (View::Pc, "This PC & models"),
-                    (View::Knowledge, "Documents & NAS"),
-                    (View::Connections, "Connections"),
-                    (View::Personas, "Personas & training"),
-                    (View::Admin, "Management"),
-                    (View::Settings, "Settings"),
+                    (View::Chat, t("Chat")),
+                    (View::Mail, t("Mail")),
+                    (View::Pc, t("This PC & models")),
+                    (View::Knowledge, t("Documents & NAS")),
+                    (View::Connections, t("Connections")),
+                    (View::Personas, t("Personas & training")),
+                    (View::Admin, t("Management")),
+                    (View::Settings, t("Settings")),
                 ];
                 for (view, label) in items {
                     if view == View::Admin && !self.can_manage() {
@@ -599,7 +603,7 @@ impl App {
                 }
 
                 ui.add_space(10.0);
-                ui.label(RichText::new("[ conversations ]").monospace().size(11.5).color(p.side_muted));
+                ui.label(RichText::new(t("[ conversations ]")).monospace().size(11.5).color(p.side_muted));
 
                 // The runtime indicator is pinned to the bottom; the list scrolls above it.
                 egui::TopBottomPanel::bottom("runtime_status").frame(egui::Frame::none().inner_margin(egui::Margin { top: 8.0, ..Default::default() })).show_separator_line(false).show_inside(ui, |ui| {
@@ -608,11 +612,11 @@ impl App {
                         let colour = if !self.runtime.checked { p.side_muted } else if self.runtime.running { p.good } else { p.bad };
                         ui.painter().circle_filled(rect.center(), 4.0, colour);
                         let text = if !self.runtime.checked {
-                            "Checking the model runtime…".to_string()
+                            t("Checking the model runtime…").to_string()
                         } else if self.runtime.running {
-                            if self.settings.remote() { format!("{} · on {}", self.settings.account_name, self.settings.remote_name) } else { format!("Runtime ready · Ollama {}", self.runtime.version) }
+                            if self.settings.remote() { tr!("{} · on {}", self.settings.account_name, self.settings.remote_name) } else { tr!("Runtime ready · Ollama {}", self.runtime.version) }
                         } else {
-                            if self.settings.remote() { format!("{} is not reachable", self.settings.remote_name) } else { "Model runtime not running".to_string() }
+                            if self.settings.remote() { tr!("{} is not reachable", self.settings.remote_name) } else { t("Model runtime not running").to_string() }
                         };
                         ui.label(RichText::new(text).monospace().size(11.5).color(p.side_muted));
                     });
@@ -624,7 +628,7 @@ impl App {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     for info in &self.chats {
                         let selected = current.as_deref() == Some(info.id.as_str());
-                        let (clicked, removed) = side_item(ui, &p, &info.title, selected, Some("Delete conversation"), false);
+                        let (clicked, removed) = side_item(ui, &p, &info.title, selected, Some(t("Delete conversation")), false);
                         if clicked {
                             open = Some(info.id.clone());
                         }
@@ -637,7 +641,7 @@ impl App {
                     self.open_chat(&id);
                 }
                 if let Some((id, title)) = delete {
-                    self.confirm = Some(Confirm { question: format!("Delete the conversation “{title}”?"), action: ConfirmAction::DeleteChat(id) });
+                    self.confirm = Some(Confirm { question: tr!("Delete the conversation “{}”?", title), action: ConfirmAction::DeleteChat(id) });
                 }
             });
     }
@@ -646,7 +650,7 @@ impl App {
         let Some(confirm) = &self.confirm else { return };
         let p = self.palette;
         let mut decision = None;
-        egui::Window::new("Please confirm")
+        egui::Window::new(t("Please confirm"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0])
@@ -656,10 +660,10 @@ impl App {
                 ui.label(&confirm.question);
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if theme::primary(ui, &p, "Yes, go ahead", true).clicked() {
+                    if theme::primary(ui, &p, t("Yes, go ahead"), true).clicked() {
                         decision = Some(true);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(t("Cancel")).clicked() {
                         decision = Some(false);
                     }
                 });
@@ -684,7 +688,7 @@ impl App {
                 self.models_changed.store(true, Ordering::Relaxed);
             }
             ConfirmAction::RemoveFolder(id) => crate::knowledge::remove_source(&id),
-            ConfirmAction::DeleteAccount(id) => self.admin.action.start(ctx, move || crate::org::admin_delete_user(id).map(|_| "Account deleted.".to_string())),
+            ConfirmAction::DeleteAccount(id) => self.admin.action.start(ctx, move || crate::org::admin_delete_user(id).map(|_| t("Account deleted.").to_string())),
             ConfirmAction::DeletePersona(name) => {
                 if let Err(error) = finetune::delete_persona(&name) {
                     self.toast(error);

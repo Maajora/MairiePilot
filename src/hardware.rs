@@ -118,7 +118,7 @@ pub fn evaluate(specs: Specs) -> Profile {
             Accelerator::Amd
         };
         if discrete.len() > 1 {
-            notes.push(format!("{} GPUs detected; their memory is combined.", discrete.len()));
+            notes.push(crate::tr!("{} GPUs detected; their memory is combined.", discrete.len()));
         }
         (accelerator, vram * 0.92, gpu_bandwidth(vram))
     } else {
@@ -130,7 +130,7 @@ pub fn evaluate(specs: Specs) -> Profile {
 
     if let Some(free) = specs.disk_free_gb {
         if free < 15.0 {
-            notes.push(format!("Only {free:.0} GB of disk space is free; models need between 1 and 40 GB."));
+            notes.push(crate::tr!("Only {} GB of disk space is free; models need between 1 and 40 GB.", format!("{free:.0}")));
         }
     }
 

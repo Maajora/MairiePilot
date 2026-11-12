@@ -1,4 +1,5 @@
 //! Colours, text sizes and the small building blocks every screen shares.
+use crate::i18n::t_dyn;
 use eframe::egui::{self, Color32, FontId, Margin, RichText, Rounding, Stroke, TextStyle};
 
 #[derive(Clone, Copy)]
@@ -156,47 +157,47 @@ pub fn card<R>(ui: &mut egui::Ui, p: &Palette, add: impl FnOnce(&mut egui::Ui) -
 /// A small coloured label, e.g. "Installed".
 pub fn tag(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) {
     egui::Frame::none().fill(bg).rounding(99.0).inner_margin(Margin::symmetric(8.0, 2.0)).show(ui, |ui| {
-        ui.label(RichText::new(text).monospace().size(11.5).color(fg));
+        ui.label(RichText::new(t_dyn(text)).monospace().size(11.5).color(fg));
     });
 }
 
 /// A mono label in brackets, as on the Ofloz site: "[ this pc ]".
 pub fn eyebrow(ui: &mut egui::Ui, p: &Palette, text: &str) {
-    ui.label(RichText::new(format!("[ {text} ]")).monospace().size(12.5).color(p.muted));
+    ui.label(RichText::new(format!("[ {} ]", t_dyn(text))).monospace().size(12.5).color(p.muted));
 }
 
 pub fn title(ui: &mut egui::Ui, p: &Palette, heading: &str, subtitle: &str) {
-    ui.label(RichText::new(heading).size(34.0).color(p.ink));
+    ui.label(RichText::new(t_dyn(heading)).size(34.0).color(p.ink));
     ui.add_space(2.0);
-    ui.label(RichText::new(subtitle).size(17.0).color(p.muted));
+    ui.label(RichText::new(t_dyn(subtitle)).size(17.0).color(p.muted));
     ui.add_space(16.0);
 }
 
 pub fn h2(ui: &mut egui::Ui, p: &Palette, text: &str) {
-    ui.label(RichText::new(text).size(20.0).color(p.ink));
+    ui.label(RichText::new(t_dyn(text)).size(20.0).color(p.ink));
 }
 
 pub fn muted(ui: &mut egui::Ui, p: &Palette, text: impl Into<String>) {
-    ui.label(RichText::new(text).color(p.muted));
+    ui.label(RichText::new(t_dyn(&text.into())).color(p.muted));
 }
 
 pub fn small(ui: &mut egui::Ui, p: &Palette, text: impl Into<String>) {
-    ui.label(RichText::new(text).size(13.0).color(p.muted));
+    ui.label(RichText::new(t_dyn(&text.into())).size(13.0).color(p.muted));
 }
 
 pub fn field_label(ui: &mut egui::Ui, p: &Palette, text: &str) {
     ui.add_space(6.0);
-    ui.label(RichText::new(text.to_lowercase()).monospace().size(12.0).color(p.faint));
+    ui.label(RichText::new(t_dyn(text).to_lowercase()).monospace().size(12.0).color(p.faint));
 }
 
 /// The one button per screen that carries the main action.
 pub fn primary(ui: &mut egui::Ui, p: &Palette, text: &str, enabled: bool) -> egui::Response {
-    let button = egui::Button::new(RichText::new(text).color(p.accent_ink)).fill(p.accent).stroke(Stroke::NONE).rounding(99.0);
+    let button = egui::Button::new(RichText::new(t_dyn(text)).color(p.accent_ink)).fill(p.accent).stroke(Stroke::NONE).rounding(99.0);
     ui.add_enabled(enabled, button)
 }
 
 pub fn danger(ui: &mut egui::Ui, p: &Palette, text: &str) -> egui::Response {
-    ui.button(RichText::new(text).color(p.bad))
+    ui.button(RichText::new(t_dyn(text)).color(p.bad))
 }
 
 /// A value with a button that copies it.

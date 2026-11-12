@@ -7,6 +7,8 @@ use eframe::egui::{self, Margin, RichText};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use crate::i18n::t;
+use crate::tr;
 
 const QUICK_REPLIES: &[&str] = &["Accept and confirm", "Decline politely", "Ask for more details", "Say I will reply properly later"];
 const CHECK_EVERY: Duration = Duration::from_secs(300);
@@ -84,15 +86,15 @@ impl App {
         egui::SidePanel::left("mail_list").exact_width(360.0).resizable(false).frame(egui::Frame::none().fill(p.paper).inner_margin(Margin { left: 20.0, right: 8.0, top: 22.0, bottom: 0.0 })).show_inside(ui, |ui| {
             theme::eyebrow(ui, &p, "inbox");
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Mail").size(28.0));
+                ui.label(RichText::new(t("Mail")).size(28.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Account").clicked() {
+                    if ui.small_button(t("Account")).clicked() {
                         self.mail.form = self.mail.account.clone();
                         self.mail.setup_open = true;
                     }
                     if self.mail.check.running() {
                         ui.spinner();
-                    } else if ui.small_button("Check now").clicked() {
+                    } else if ui.small_button(t("Check now")).clicked() {
                         self.check_mail(ui.ctx());
                     }
                 });
@@ -104,7 +106,7 @@ impl App {
             if self.mail.reading.load(Ordering::Relaxed) {
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(12.0));
-                    theme::small(ui, &p, "Reading new messages…");
+                    theme::small(ui, &p, t("Reading new messages…"));
                 });
             }
             ui.add_space(6.0);
@@ -112,7 +114,7 @@ impl App {
             let mut clicked = None;
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 if self.mail.mails.is_empty() {
-                    theme::muted(ui, &p, if self.mail.check.running() { "Fetching your messages…" } else { "No messages yet." });
+                    theme::muted(ui, &p, if self.mail.check.running() { t("Fetching your messages…") } else { t("No messages yet.") });
                 }
                 for item in &self.mail.mails {
                     let selected = self.mail.selected == Some(item.uid);
@@ -127,7 +129,7 @@ impl App {
                                     if item.replied {
                                         theme::tag(ui, "replied", p.good, p.good.gamma_multiply(0.16));
                                     } else if item.needs_reply {
-                                        theme::tag(ui, "to answer", p.accent_ink, p.accent);
+                                        theme::tag(ui, t("to answer"), p.accent_ink, p.accent);
                                     }
                                 });
                             });
@@ -150,7 +152,7 @@ impl App {
             let Some(current) = self.mail.selected.and_then(|uid| self.mail.mails.iter().find(|m| m.uid == uid)).cloned() else {
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() * 0.36);
-                    theme::muted(ui, &p, "Choose a message to see its summary and answer it.");
+                    theme::muted(ui, &p, t("Choose a message to see its summary and answer it."));
                 });
                 return;
             };
@@ -174,13 +176,13 @@ impl App {
             if current.summary.is_empty() {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    theme::muted(ui, &p, "The model is reading this message…");
+                    theme::muted(ui, &p, t("The model is reading this message…"));
                 });
             } else {
                 ui.add(egui::Label::new(RichText::new(&current.summary).size(16.0)).wrap());
             }
             ui.add_space(4.0);
-            if ui.link(RichText::new(if self.mail.show_original { "Hide the original message" } else { "Show the original message" }).size(13.0)).clicked() {
+            if ui.link(RichText::new(if self.mail.show_original { t("Hide the original message") } else { t("Show the original message") }).size(13.0)).clicked() {
                 self.mail.show_original = !self.mail.show_original;
             }
             if self.mail.show_original {
@@ -193,8 +195,8 @@ impl App {
 
         theme::card(ui, &p, |ui| {
             if self.mail.draft.is_empty() {
-                theme::field_label(ui, &p, "what should the answer say?");
-                ui.add(egui::TextEdit::multiline(&mut self.mail.instruction).hint_text("e.g. yes for Thursday, but after 2 pm — ask him to send the agenda").desired_rows(2).desired_width(f32::INFINITY));
+                theme::field_label(ui, &p, t("what should the answer say?"));
+                ui.add(egui::TextEdit::multiline(&mut self.mail.instruction).hint_text(t("e.g. yes for Thursday, but after 2 pm — ask him to send the agenda")).desired_rows(2).desired_width(f32::INFINITY));
                 ui.horizontal_wrapped(|ui| {
                     for quick in QUICK_REPLIES {
                         if ui.small_button(*quick).clicked() {
@@ -206,25 +208,25 @@ impl App {
                 ui.horizontal(|ui| {
                     if self.mail.draft_task.running() {
                         ui.spinner();
-                        ui.label("Writing the reply…");
-                    } else if theme::primary(ui, &p, "Write the reply", !self.mail.instruction.trim().is_empty()).clicked() {
+                        ui.label(t("Writing the reply…"));
+                    } else if theme::primary(ui, &p, t("Write the reply"), !self.mail.instruction.trim().is_empty()).clicked() {
                         self.write_reply(ui.ctx(), current);
                     }
-                    theme::small(ui, &p, "Nothing is sent until you have read it and pressed Send.");
+                    theme::small(ui, &p, t("Nothing is sent until you have read it and pressed Send."));
                 });
             } else {
                 // The one moment the app asks for attention: the finished draft.
-                theme::field_label(ui, &p, "draft — check it before sending");
+                theme::field_label(ui, &p, t("draft — check it before sending"));
                 ui.label(RichText::new(format!("To: {} <{}>", current.from_name, current.from_email)).size(13.5).color(p.muted));
-                ui.label(RichText::new(format!("Subject: {}", mail::reply_subject(&current.subject))).size(13.5).color(p.muted));
+                ui.label(RichText::new(tr!("Subject: {}", mail::reply_subject(&current.subject))).size(13.5).color(p.muted));
                 ui.add(egui::TextEdit::multiline(&mut self.mail.draft).desired_rows(9).desired_width(f32::INFINITY));
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     if self.mail.send_task.running() {
                         ui.spinner();
-                        ui.label("Sending…");
+                        ui.label(t("Sending…"));
                     } else {
-                        if theme::primary(ui, &p, "Send", !self.mail.draft.trim().is_empty()).clicked() {
+                        if theme::primary(ui, &p, t("Send"), !self.mail.draft.trim().is_empty()).clicked() {
                             let (account, message, body) = (self.mail.account.clone(), current.clone(), self.mail.draft.clone());
                             self.mail.send_task.start(ui.ctx(), move || {
                                 mail::send(&account, &message, &body)?;
@@ -233,10 +235,10 @@ impl App {
                         }
                         if self.mail.draft_task.running() {
                             ui.spinner();
-                        } else if ui.button("Rewrite").on_hover_text("Write it again from the same instruction").clicked() {
+                        } else if ui.button(t("Rewrite")).on_hover_text(t("Write it again from the same instruction")).clicked() {
                             self.write_reply(ui.ctx(), current);
                         }
-                        if ui.button("Discard").clicked() {
+                        if ui.button(t("Discard")).clicked() {
                             self.mail.draft.clear();
                         }
                     }
@@ -248,7 +250,7 @@ impl App {
     fn write_reply(&mut self, ctx: &egui::Context, current: &Mail) {
         let model = self.settings.default_model.clone();
         if model.is_empty() {
-            self.toast("Install a model first, on the “This PC & models” page.");
+            self.toast(t("Install a model first, on the “This PC & models” page."));
             return;
         }
         let (account, message, instruction) = (self.mail.account.clone(), current.clone(), self.mail.instruction.clone());
@@ -271,7 +273,7 @@ impl App {
         let (results, reading, ctx) = (self.mail.summaries.clone(), self.mail.reading.clone(), ctx.clone());
         std::thread::spawn(move || {
             for message in unread {
-                let (summary, needs_reply) = mail::summarise(&model, &message).unwrap_or_else(|error| (format!("(Could not summarise: {error})"), false));
+                let (summary, needs_reply) = mail::summarise(&model, &message).unwrap_or_else(|error| (tr!("(Could not summarise: {})", error), false));
                 results.lock().unwrap().push((message.uid, summary, needs_reply));
                 ctx.request_repaint();
             }
@@ -321,7 +323,7 @@ impl App {
                     mail::save_inbox(&self.mail.mails);
                     self.mail.draft.clear();
                     self.mail.instruction.clear();
-                    self.toast(format!("Sent to {to}."));
+                    self.toast(tr!("Sent to {}.", to));
                 }
                 Err(error) => self.toast(error),
             }
@@ -350,18 +352,18 @@ impl App {
         }
         theme::page(ui, |ui| {
             theme::eyebrow(ui, &p, "mail");
-            theme::title(ui, &p, "Connect your mailbox", "The assistant summarises what arrives and writes replies from a few words. You read every reply before it goes out.");
+            theme::title(ui, &p, t("Connect your mailbox"), t("The assistant summarises what arrives and writes replies from a few words. You read every reply before it goes out."));
 
             theme::card(ui, &p, |ui| {
-                theme::h2(ui, &p, "Sign in");
-                theme::muted(ui, &p, "For Outlook, Microsoft 365 and Gmail: sign in in your browser. LocalPilot never sees your password, and the same sign-in gives the assistant your calendar.");
+                theme::h2(ui, &p, t("Sign in"));
+                theme::muted(ui, &p, t("For Outlook, Microsoft 365 and Gmail: sign in in your browser. LocalPilot never sees your password, and the same sign-in gives the assistant your calendar."));
                 self.sign_in_buttons(ui, true);
             });
 
             theme::card(ui, &p, |ui| {
-                theme::h2(ui, &p, "Or use an address and password");
+                theme::h2(ui, &p, t("Or use an address and password"));
                 let form = &mut self.mail.form;
-                theme::field_label(ui, &p, "email address");
+                theme::field_label(ui, &p, t("email address"));
                 let before = form.email.clone();
                 ui.add(egui::TextEdit::singleline(&mut form.email).hint_text("you@company.com").desired_width(f32::INFINITY));
                 if form.email != before {
@@ -371,20 +373,20 @@ impl App {
                 }
                 theme::field_label(ui, &p, "password");
                 let saved = self.mail.account.configured() && self.mail.account.provider.is_none() && self.mail.account.email == form.email;
-                ui.add(egui::TextEdit::singleline(&mut self.mail.password).password(true).hint_text(if saved { "Saved — leave empty to keep it" } else { "Mailbox password, or an app password" }).desired_width(f32::INFINITY));
-                theme::small(ui, &p, "Gmail, iCloud and Yahoo require an “app password” (created in the account's security settings) instead of your normal password. For Microsoft 365 and Outlook.com, use “Sign in with Microsoft” above. The password is kept in this computer's keychain.");
-                theme::field_label(ui, &p, "your name, as recipients should see it");
-                ui.add(egui::TextEdit::singleline(&mut form.name).hint_text("First name Last name").desired_width(f32::INFINITY));
+                ui.add(egui::TextEdit::singleline(&mut self.mail.password).password(true).hint_text(if saved { t("Saved — leave empty to keep it") } else { t("Mailbox password, or an app password") }).desired_width(f32::INFINITY));
+                theme::small(ui, &p, t("Gmail, iCloud and Yahoo require an “app password” (created in the account's security settings) instead of your normal password. For Microsoft 365 and Outlook.com, use “Sign in with Microsoft” above. The password is kept in this computer's keychain."));
+                theme::field_label(ui, &p, t("your name, as recipients should see it"));
+                ui.add(egui::TextEdit::singleline(&mut form.name).hint_text(t("First name Last name")).desired_width(f32::INFINITY));
 
                 ui.add_space(4.0);
-                egui::CollapsingHeader::new(RichText::new("Server settings").size(13.0).color(p.muted)).id_salt("mail_servers").show(ui, |ui| {
+                egui::CollapsingHeader::new(RichText::new(t("Server settings")).size(13.0).color(p.muted)).id_salt("mail_servers").show(ui, |ui| {
                     egui::Grid::new("servers").num_columns(4).spacing([10.0, 8.0]).show(ui, |ui| {
-                        theme::small(ui, &p, "Incoming (IMAP)");
+                        theme::small(ui, &p, t("Incoming (IMAP)"));
                         ui.add(egui::TextEdit::singleline(&mut form.imap_host).desired_width(260.0));
                         theme::small(ui, &p, "port");
                         ui.add(egui::DragValue::new(&mut form.imap_port));
                         ui.end_row();
-                        theme::small(ui, &p, "Outgoing (SMTP)");
+                        theme::small(ui, &p, t("Outgoing (SMTP)"));
                         ui.add(egui::TextEdit::singleline(&mut form.smtp_host).desired_width(260.0));
                         theme::small(ui, &p, "port");
                         ui.add(egui::DragValue::new(&mut form.smtp_port));
@@ -399,8 +401,8 @@ impl App {
                 ui.horizontal(|ui| {
                     if self.mail.test.running() {
                         ui.spinner();
-                        ui.label("Connecting…");
-                    } else if theme::primary(ui, &p, "Connect", self.mail.form.configured() && (saved || !self.mail.password.is_empty())).clicked() {
+                        ui.label(t("Connecting…"));
+                    } else if theme::primary(ui, &p, t("Connect"), self.mail.form.configured() && (saved || !self.mail.password.is_empty())).clicked() {
                         let (mut account, typed) = (self.mail.form.clone(), self.mail.password.clone());
                         account.provider = None;
                         self.mail.test.start(ui.ctx(), move || {
@@ -411,17 +413,17 @@ impl App {
                         });
                     }
                     if self.mail.account.configured() {
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(t("Cancel")).clicked() {
                             self.mail.setup_open = false;
                         }
-                        if theme::danger(ui, &p, "Disconnect this mailbox").clicked() {
+                        if theme::danger(ui, &p, t("Disconnect this mailbox")).clicked() {
                             mail::forget_account();
                             self.mail = MailState::new();
                         }
                     }
                 });
             });
-            theme::small(ui, &p, "Your mail is read on this computer by the local model. Messages are opened read-only: nothing is marked as read, moved or deleted. With a shared AI computer, message text travels to that computer over your network.");
+            theme::small(ui, &p, t("Your mail is read on this computer by the local model. Messages are opened read-only: nothing is marked as read, moved or deleted. With a shared AI computer, message text travels to that computer over your network."));
         });
     }
 }

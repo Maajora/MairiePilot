@@ -6,6 +6,8 @@ use crate::hardware::Profile;
 use crate::ollama;
 use eframe::egui::{self, RichText, Stroke};
 use std::sync::atomic::Ordering;
+use crate::i18n::t;
+use crate::tr;
 
 /// What the user asked for on this screen during one frame.
 enum Action {
@@ -22,18 +24,18 @@ impl App {
         let mut actions: Vec<Action> = Vec::new();
 
         theme::page(ui, |ui| {
-            theme::eyebrow(ui, &p, "this pc");
+            theme::eyebrow(ui, &p, t("this pc"));
             if self.settings.remote() {
-                theme::small(ui, &p, format!("Models run on {}. This page shows that computer.", self.settings.remote_name));
+                theme::small(ui, &p, tr!("Models run on {}. This page shows that computer.", self.settings.remote_name));
             }
-            theme::title(ui, &p, "This PC & models", "What this computer can run, and the model that suits it best.");
+            theme::title(ui, &p, t("This PC & models"), t("What this computer can run, and the model that suits it best."));
 
             match &self.profile {
                 None => {
                     theme::card(ui, &p, |ui| {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label("Looking at this PC…");
+                            ui.label(t("Looking at this PC…"));
                         });
                     });
                 }
@@ -52,14 +54,14 @@ impl App {
 
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                theme::h2(ui, &p, "Recommended for this PC");
+                theme::h2(ui, &p, t("Recommended for this PC"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let before = self.focus;
                     egui::ComboBox::from_id_salt("focus")
-                        .selected_text(if self.focus == Focus::General { "For everyday assistance" } else { "For programming" })
+                        .selected_text(if self.focus == Focus::General { t("For everyday assistance") } else { t("For programming") })
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.focus, Focus::General, "For everyday assistance");
-                            ui.selectable_value(&mut self.focus, Focus::Coding, "For programming");
+                            ui.selectable_value(&mut self.focus, Focus::General, t("For everyday assistance"));
+                            ui.selectable_value(&mut self.focus, Focus::Coding, t("For programming"));
                         });
                     if self.focus != before {
                         self.recompute_recommendation();
@@ -70,7 +72,7 @@ impl App {
             if let Some(rec) = &self.recommendation {
                 if rec.recommended.is_none() {
                     theme::card(ui, &p, |ui| {
-                        ui.label("No model in the catalog fits this PC's memory. Closing other applications or adding memory would help.");
+                        ui.label(t("No model in the catalog fits this PC's memory. Closing other applications or adding memory would help."));
                     });
                 }
                 for (role, choice) in rec.headline() {
@@ -78,9 +80,9 @@ impl App {
                 }
                 if !rec.others.is_empty() {
                     theme::card(ui, &p, |ui| {
-                        egui::CollapsingHeader::new(RichText::new(format!("{} more models that fit", rec.others.len())).strong()).id_salt("others").show(ui, |ui| {
+                        egui::CollapsingHeader::new(RichText::new(tr!("{} more models that fit", rec.others.len())).strong()).id_salt("others").show(ui, |ui| {
                             egui::Grid::new("others_grid").num_columns(5).striped(false).spacing([18.0, 8.0]).show(ui, |ui| {
-                                for heading in ["Model", "Size", "Est. speed", "Licence", ""] {
+                                for heading in [t("Model"), t("Size"), t("Est. speed"), t("Licence"), ""] {
                                     theme::small(ui, &p, heading);
                                 }
                                 ui.end_row();
@@ -89,11 +91,11 @@ impl App {
                                         ui.hyperlink_to(&choice.name, choice.url());
                                         theme::small(ui, &p, choice.quant.as_str());
                                         if !choice.curated {
-                                            ui.label(RichText::new("new").size(11.5).color(p.muted)).on_hover_text("Found automatically among popular recent releases; not hand-picked");
+                                            ui.label(RichText::new("new").size(11.5).color(p.muted)).on_hover_text(t("Found automatically among popular recent releases; not hand-picked"));
                                         }
                                     });
                                     ui.label(format!("{} GB", choice.size_gb));
-                                    ui.label(format!("~{} tok/s", choice.speed));
+                                    ui.label(tr!("~{} tok/s", choice.speed));
                                     ui.label(&choice.license);
                                     self.install_control(ui, choice, true, &mut actions);
                                     ui.end_row();
@@ -103,20 +105,20 @@ impl App {
                     });
                 }
                 ui.horizontal_wrapped(|ui| {
-                    theme::small(ui, &p, format!("Ranked by how well each model fits this PC's memory, its size, release date and adoption on Hugging Face. Speeds are estimates until you test a model. Catalog from {}.", rec.catalog_date));
+                    theme::small(ui, &p, tr!("Ranked by how well each model fits this PC's memory, its size, release date and adoption on Hugging Face. Speeds are estimates until you test a model. Catalog from {}.", rec.catalog_date));
                     if self.catalog_task.running() {
                         ui.spinner();
-                        theme::small(ui, &p, "Checking Hugging Face…");
-                    } else if ui.link(RichText::new("Refresh from Hugging Face").size(13.0)).clicked() {
+                        theme::small(ui, &p, t("Checking Hugging Face…"));
+                    } else if ui.link(RichText::new(t("Refresh from Hugging Face")).size(13.0)).clicked() {
                         self.catalog_task.start(ui.ctx(), || crate::catalog::refresh(|_| {}));
                     }
                 });
             }
 
             ui.add_space(14.0);
-            theme::h2(ui, &p, "Installed models");
+            theme::h2(ui, &p, t("Installed models"));
             if self.runtime.models.is_empty() {
-                theme::muted(ui, &p, "Nothing installed yet.");
+                theme::muted(ui, &p, t("Nothing installed yet."));
             } else {
                 theme::card(ui, &p, |ui| self.installed_table(ui, &mut actions));
             }
@@ -136,7 +138,7 @@ impl App {
                     self.new_chat();
                 }
                 Action::Remove(name) => {
-                    self.confirm = Some(Confirm { question: format!("Remove {} from this PC?", self.model_label(&name)), action: ConfirmAction::DeleteModel(name) });
+                    self.confirm = Some(Confirm { question: tr!("Remove {} from this PC?", self.model_label(&name)), action: ConfirmAction::DeleteModel(name) });
                 }
                 Action::Measure(name) => {
                     self.speeds.lock().unwrap().insert(name.clone(), None);
@@ -156,32 +158,32 @@ impl App {
         egui::Frame::none().fill(p.accent_soft).rounding(18.0).inner_margin(20.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             if self.settings.remote() {
-                ui.label(RichText::new(format!("{} is not reachable right now.", self.settings.remote_name)).strong());
-                ui.label("Check that the computer is on, that LocalPilot is open there with sharing turned on, and that both are on the same network. To go back to this PC's own AI, use the Connections page.");
+                ui.label(RichText::new(tr!("{} is not reachable right now.", self.settings.remote_name)).strong());
+                ui.label(t("Check that the computer is on, that LocalPilot is open there with sharing turned on, and that both are on the same network. To go back to this PC's own AI, use the Connections page."));
             } else if self.runtime.installed {
-                ui.label(RichText::new("The model runtime is installed but not running.").strong());
+                ui.label(RichText::new(t("The model runtime is installed but not running.")).strong());
                 ui.horizontal(|ui| {
                     if self.starting_runtime.running() {
                         ui.spinner();
-                        ui.label("Starting…");
-                    } else if theme::primary(ui, &p, "Start runtime", true).clicked() {
+                        ui.label(t("Starting…"));
+                    } else if theme::primary(ui, &p, t("Start runtime"), true).clicked() {
                         self.starting_runtime.start(ui.ctx(), || Ok(ollama::start()));
                     }
                 });
             } else {
-                ui.label(RichText::new("One thing to install first: Ollama, the free runtime that runs the models.").strong());
+                ui.label(RichText::new(t("One thing to install first: Ollama, the free runtime that runs the models.")).strong());
                 ui.label(if cfg!(windows) {
-                    "Download and run the installer, or run \"winget install Ollama.Ollama\" in a terminal."
+                    t("Download and run the installer, or run \"winget install Ollama.Ollama\" in a terminal.")
                 } else if cfg!(target_os = "macos") {
-                    "Download the app, or run \"brew install ollama\" in a terminal."
+                    t("Download the app, or run \"brew install ollama\" in a terminal.")
                 } else {
-                    "Run this in a terminal:  curl -fsSL https://ollama.com/install.sh | sh"
+                    t("Run this in a terminal:  curl -fsSL https://ollama.com/install.sh | sh")
                 });
                 ui.horizontal(|ui| {
-                    if theme::primary(ui, &p, "Get Ollama", true).clicked() {
+                    if theme::primary(ui, &p, t("Get Ollama"), true).clicked() {
                         let _ = open::that("https://ollama.com/download");
                     }
-                    theme::small(ui, &p, "This page notices by itself once Ollama is running.");
+                    theme::small(ui, &p, t("This page notices by itself once Ollama is running."));
                 });
             }
         });
@@ -195,9 +197,9 @@ impl App {
         egui::Frame::none().fill(p.surface).stroke(stroke).rounding(18.0).inner_margin(egui::Margin::symmetric(22.0, 20.0)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let label = match role {
-                Role::Recommended => "Recommended",
-                Role::Quality => "Highest quality that fits",
-                Role::Fastest => "Fastest",
+                Role::Recommended => t("Recommended"),
+                Role::Quality => t("Highest quality that fits"),
+                Role::Fastest => t("Fastest"),
             };
             if main {
                 theme::tag(ui, label, p.accent_ink, p.accent);
@@ -211,14 +213,14 @@ impl App {
             ui.label(&choice.why);
             ui.horizontal_wrapped(|ui| {
                 let params = match choice.active_b {
-                    Some(active) => format!("{}B parameters ({}B active)", choice.params_b, active),
-                    None => format!("{}B parameters", choice.params_b),
+                    Some(active) => tr!("{}B parameters ({}B active)", choice.params_b, active),
+                    None => tr!("{}B parameters", choice.params_b),
                 };
-                for fact in [params, format!("{} GB download", choice.size_gb), format!("Licence: {}", choice.license), format!("Released {}", choice.created_at), self.profile.as_ref().map(|profile| match crate::hardware::simultaneous(profile, choice.size_gb, self.settings.context_length) { 1 => "Room for 1 conversation at a time".to_string(), n => format!("Room for about {n} conversations at once") }).unwrap_or_default()] {
+                for fact in [params, tr!("{} GB download", choice.size_gb), tr!("Licence: {}", choice.license), tr!("Released {}", choice.created_at), self.profile.as_ref().map(|profile| match crate::hardware::simultaneous(profile, choice.size_gb, self.settings.context_length) { 1 => t("Room for 1 conversation at a time").to_string(), n => tr!("Room for about {} conversations at once", n) }).unwrap_or_default()] {
                     theme::small(ui, &p, fact);
                     theme::small(ui, &p, "·");
                 }
-                ui.hyperlink_to(RichText::new(format!("{} on Hugging Face", choice.publisher)).size(13.0), choice.url());
+                ui.hyperlink_to(RichText::new(tr!("{} on Hugging Face", choice.publisher)).size(13.0), choice.url());
             });
             ui.add_space(2.0);
             self.install_control(ui, choice, false, actions);
@@ -232,8 +234,8 @@ impl App {
         let name = choice.ollama_name();
         if self.is_installed(&name) {
             ui.horizontal(|ui| {
-                theme::tag(ui, "Installed", p.good, p.good.gamma_multiply(0.16));
-                if !compact && ui.button("Chat with it").clicked() {
+                theme::tag(ui, t("Installed"), p.good, p.good.gamma_multiply(0.16));
+                if !compact && ui.button(t("Chat with it")).clicked() {
                     actions.push(Action::ChatWith(name.clone()));
                 }
             });
@@ -250,11 +252,11 @@ impl App {
                 ui.add(egui::ProgressBar::new(fraction).desired_height(6.0).fill(p.accent));
                 ui.horizontal(|ui| {
                     if pull.total > 0 {
-                        theme::small(ui, &p, format!("{:.1} of {:.1} GB · {:.0}%", pull.done as f64 / 1e9, pull.total as f64 / 1e9, fraction * 100.0));
+                        theme::small(ui, &p, tr!("{} of {} GB · {}%", format!("{:.1}", pull.done as f64 / 1e9), format!("{:.1}", pull.total as f64 / 1e9), format!("{:.0}", fraction * 100.0)));
                     } else {
                         theme::small(ui, &p, pull.step.as_str());
                     }
-                    if ui.small_button("Cancel").clicked() {
+                    if ui.small_button(t("Cancel")).clicked() {
                         actions.push(Action::Cancel(name.clone()));
                     }
                 });
@@ -263,7 +265,7 @@ impl App {
                 if let Some(PullState::Failed(error)) = other.map(|pull| &pull.state) {
                     ui.label(RichText::new(error).size(13.0).color(p.bad));
                 }
-                let text = if compact { "Install".to_string() } else { format!("Install · {} GB", choice.size_gb) };
+                let text = if compact { t("Install").to_string() } else { tr!("Install · {} GB", choice.size_gb) };
                 let clicked = if compact { ui.add_enabled(self.runtime.running, egui::Button::new(text)).clicked() } else { theme::primary(ui, &p, &text, self.runtime.running).clicked() };
                 if clicked {
                     actions.push(Action::Install(name.clone()));
@@ -276,7 +278,7 @@ impl App {
         let p = self.palette;
         let speeds = self.speeds.lock().unwrap();
         egui::Grid::new("installed").num_columns(5).spacing([22.0, 10.0]).show(ui, |ui| {
-            for heading in ["Model", "Size", "At the same time", "Measured speed", ""] {
+            for heading in [t("Model"), t("Size"), t("At the same time"), t("Measured speed"), ""] {
                 theme::small(ui, &p, heading);
             }
             ui.end_row();
@@ -291,25 +293,25 @@ impl App {
                 // How many conversations this model can hold at once here.
                 match (&self.profile, model.is_helper()) {
                     (Some(profile), false) => {
-                        let hint = "Estimated from memory: the model is loaded once, and each conversation in progress needs some more. The runtime answers a few at the very same moment (4 by default); the others wait briefly for their turn.";
+                        let hint = t("Estimated from memory: the model is loaded once, and each conversation in progress needs some more. The runtime answers a few at the very same moment (4 by default); the others wait briefly for their turn.");
                         match crate::hardware::simultaneous(profile, model.size_gb, self.settings.context_length) {
-                            0 => ui.label(RichText::new("too large for this computer").size(13.0).color(p.bad)).on_hover_text(hint),
-                            1 => ui.label("1 person").on_hover_text(hint),
-                            n => ui.label(format!("about {n} people")).on_hover_text(hint),
+                            0 => ui.label(RichText::new(t("too large for this computer")).size(13.0).color(p.bad)).on_hover_text(hint),
+                            1 => ui.label(t("1 person")).on_hover_text(hint),
+                            n => ui.label(tr!("about {} people", n)).on_hover_text(hint),
                         };
                     }
                     _ => theme::small(ui, &p, "—"),
                 }
                 match (model.is_helper(), speeds.get(&model.name)) {
-                    (true, _) => theme::small(ui, &p, "document search helper"),
+                    (true, _) => theme::small(ui, &p, t("document search helper")),
                     (_, Some(None)) => {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            theme::small(ui, &p, "Testing…");
+                            theme::small(ui, &p, t("Testing…"));
                         });
                     }
                     (_, Some(Some(Ok(speed)))) => {
-                        ui.label(format!("{speed} tokens/s"));
+                        ui.label(tr!("{} tokens/s", speed));
                     }
                     (_, Some(Some(Err(error)))) => {
                         ui.label(RichText::new(error).size(13.0).color(p.bad));
@@ -317,10 +319,10 @@ impl App {
                     (_, None) => theme::small(ui, &p, "—"),
                 }
                 ui.horizontal(|ui| {
-                    if !model.is_helper() && ui.small_button("Test speed").clicked() {
+                    if !model.is_helper() && ui.small_button(t("Test speed")).clicked() {
                         actions.push(Action::Measure(model.name.clone()));
                     }
-                    if ui.small_button(RichText::new("Remove").color(p.bad)).clicked() {
+                    if ui.small_button(RichText::new(t("Remove")).color(p.bad)).clicked() {
                         actions.push(Action::Remove(model.name.clone()));
                     }
                 });
@@ -339,16 +341,16 @@ fn hardware_card(ui: &mut egui::Ui, p: &Palette, profile: &Profile) -> bool {
         ui.vertical(|ui| {
             ui.set_max_width(ui.available_width() - 110.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(profile.tier).size(24.0));
-                theme::tag(ui, &format!("{} GB usable for AI", profile.budget_gb), p.accent, p.accent_soft);
+                ui.label(RichText::new(t(profile.tier)).size(24.0));
+                theme::tag(ui, &tr!("{} GB usable for AI", profile.budget_gb), p.accent, p.accent_soft);
             });
-            ui.label(profile.tier_summary);
+            ui.label(t(profile.tier_summary));
             for note in &profile.notes {
                 theme::small(ui, p, note.as_str());
             }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-            rescan = ui.button("Scan again").clicked();
+            rescan = ui.button(t("Scan again")).clicked();
         });
     });
     ui.add_space(4.0);
@@ -356,12 +358,12 @@ fn hardware_card(ui: &mut egui::Ui, p: &Palette, profile: &Profile) -> bool {
     let specs = &profile.specs;
     let gpus = specs.gpus.iter().map(|g| if g.vram_gb > 0.0 { format!("{} ({} GB)", g.name, g.vram_gb) } else { g.name.clone() }).collect::<Vec<_>>().join(", ");
     let rows = [
-        ("Processor", format!("{} · {} threads", specs.cpu_brand, specs.cpu_threads)),
-        ("Memory", format!("{} GB", specs.ram_gb)),
-        ("Graphics", if gpus.is_empty() { "None detected".to_string() } else { gpus }),
-        ("AI runs on", profile.accelerator.label().to_string()),
-        ("Free disk space", specs.disk_free_gb.map(|g| format!("{g} GB")).unwrap_or_else(|| "Unknown".to_string())),
-        ("System", specs.os_name.clone()),
+        (t("Processor"), tr!("{} · {} threads", specs.cpu_brand, specs.cpu_threads)),
+        (t("Memory"), format!("{} GB", specs.ram_gb)),
+        (t("Graphics"), if gpus.is_empty() { t("None detected").to_string() } else { gpus }),
+        (t("AI runs on"), t(profile.accelerator.label()).to_string()),
+        (t("Free disk space"), specs.disk_free_gb.map(|g| format!("{g} GB")).unwrap_or_else(|| t("Unknown").to_string())),
+        (t("System"), specs.os_name.clone()),
     ];
     egui::Grid::new("specs").num_columns(4).spacing([26.0, 8.0]).show(ui, |ui| {
         for pair in rows.chunks(2) {
@@ -390,5 +392,5 @@ fn score_ring(ui: &mut egui::Ui, p: &Palette, score: u32) {
         .collect();
     painter.add(egui::Shape::line(points, Stroke::new(9.0_f32, p.accent)));
     painter.text(centre - egui::vec2(0.0, 6.0), egui::Align2::CENTER_CENTER, score.to_string(), egui::FontId::proportional(28.0), p.ink);
-    painter.text(centre + egui::vec2(0.0, 16.0), egui::Align2::CENTER_CENTER, "AI score", egui::FontId::proportional(11.0), p.muted);
+    painter.text(centre + egui::vec2(0.0, 16.0), egui::Align2::CENTER_CENTER, t("AI score"), egui::FontId::proportional(11.0), p.muted);
 }

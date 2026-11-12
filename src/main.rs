@@ -10,6 +10,8 @@ mod chat;
 mod cloud;
 mod finetune;
 mod hardware;
+mod i18n;
+mod i18n_fr;
 mod knowledge;
 mod mac_calendar;
 mod mail;

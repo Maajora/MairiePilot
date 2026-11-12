@@ -5,6 +5,8 @@ use crate::app::{App, Confirm, ConfirmAction, Slot};
 use crate::chat::Chat;
 use crate::org::{self, ChatSummary, User, UserChange};
 use eframe::egui::{self, RichText};
+use crate::i18n::t;
+use crate::tr;
 
 pub struct AdminUi {
     /// On the server itself, an administrator's password opens this screen.
@@ -77,9 +79,9 @@ impl App {
         if org::is_server() && !self.admin.unlocked {
             theme::page(ui, |ui| {
                 theme::eyebrow(ui, &p, "management");
-                theme::title(ui, &p, "Management", "Enter an administrator's username and password to manage the organisation.");
+                theme::title(ui, &p, t("Management"), t("Enter an administrator's username and password to manage the organisation."));
                 theme::card(ui, &p, |ui| {
-                    theme::field_label(ui, &p, "administrator username");
+                    theme::field_label(ui, &p, t("administrator username"));
                     ui.add(egui::TextEdit::singleline(&mut self.admin.unlock_username).desired_width(320.0));
                     theme::field_label(ui, &p, "password");
                     ui.add(egui::TextEdit::singleline(&mut self.admin.unlock_password).password(true).desired_width(320.0));
@@ -89,12 +91,12 @@ impl App {
                     ui.add_space(4.0);
                     if self.admin.unlock.running() {
                         ui.spinner();
-                    } else if theme::primary(ui, &p, "Open", !self.admin.unlock_username.trim().is_empty() && !self.admin.unlock_password.is_empty()).clicked() {
+                    } else if theme::primary(ui, &p, t("Open"), !self.admin.unlock_username.trim().is_empty() && !self.admin.unlock_password.is_empty()).clicked() {
                         let (username, password) = (self.admin.unlock_username.clone(), std::mem::take(&mut self.admin.unlock_password));
                         self.admin.unlock.start(ui.ctx(), move || {
                             let (token, user) = org::login(&username, &password)?;
                             org::logout(&token); // only the check was needed
-                            if user.is_admin() { Ok(user) } else { Err("This account is not an administrator.".into()) }
+                            if user.is_admin() { Ok(user) } else { Err(t("This account is not an administrator.").into()) }
                         });
                     }
                 });
@@ -110,56 +112,56 @@ impl App {
         theme::page(ui, |ui| {
             theme::eyebrow(ui, &p, "management");
             let active = self.admin.users.iter().filter(|u| !u.disabled).count();
-            theme::title(ui, &p, "Management", &format!("{} accounts, {} active. Accounts and conversations are kept in your organisation's own database, on its server computer.", self.admin.users.len(), active));
+            theme::title(ui, &p, t("Management"), &tr!("{} accounts, {} active. Accounts and conversations are kept in your organisation's own database, on its server computer.", self.admin.users.len(), active));
             if !self.admin.error.is_empty() {
                 ui.label(RichText::new(&self.admin.error).color(p.bad));
             }
 
             theme::card(ui, &p, |ui| {
-                theme::h2(ui, &p, "Add an account");
+                theme::h2(ui, &p, t("Add an account"));
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         theme::field_label(ui, &p, "username");
                         ui.add(egui::TextEdit::singleline(&mut self.admin.new_username).hint_text("marie.curie").desired_width(180.0));
                     });
                     ui.vertical(|ui| {
-                        theme::field_label(ui, &p, "full name");
-                        ui.add(egui::TextEdit::singleline(&mut self.admin.new_name).hint_text("Marie Curie").desired_width(200.0));
+                        theme::field_label(ui, &p, t("full name"));
+                        ui.add(egui::TextEdit::singleline(&mut self.admin.new_name).hint_text(t("Marie Curie")).desired_width(200.0));
                     });
                     ui.vertical(|ui| {
-                        theme::field_label(ui, &p, "first password");
+                        theme::field_label(ui, &p, t("first password"));
                         ui.add(egui::TextEdit::singleline(&mut self.admin.new_password).font(egui::TextStyle::Monospace).desired_width(160.0));
                     });
                 });
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.admin.new_is_admin, "Administrator").on_hover_text("Can manage accounts and read the organisation's conversations");
+                    ui.checkbox(&mut self.admin.new_is_admin, t("Administrator")).on_hover_text(t("Can manage accounts and read the organisation's conversations"));
                     let ready = !self.admin.new_username.trim().is_empty() && self.admin.new_password.chars().count() >= 8;
                     if self.admin.action.running() {
                         ui.spinner();
-                    } else if theme::primary(ui, &p, "Create account", ready).clicked() {
+                    } else if theme::primary(ui, &p, t("Create account"), ready).clicked() {
                         let (username, name, password, role) = (self.admin.new_username.clone(), self.admin.new_name.clone(), self.admin.new_password.clone(), if self.admin.new_is_admin { "admin" } else { "user" });
-                        self.admin.action.start(ui.ctx(), move || org::admin_create_user(&username, &name, &password, role).map(|user| format!("Account “{}” created. Give them their username and first password.", user.username)));
+                        self.admin.action.start(ui.ctx(), move || org::admin_create_user(&username, &name, &password, role).map(|user| tr!("Account “{}” created. Give them their username and first password.", user.username)));
                     }
                 });
-                theme::small(ui, &p, "Give the person their username and this first password. Passwords are stored only as a one-way hash: nobody, including administrators, can read them back.");
+                theme::small(ui, &p, t("Give the person their username and this first password. Passwords are stored only as a one-way hash: nobody, including administrators, can read them back."));
             });
 
             theme::card(ui, &p, |ui| {
                 ui.horizontal(|ui| {
-                    theme::h2(ui, &p, "Accounts");
+                    theme::h2(ui, &p, t("Accounts"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if self.admin.users_task.running() {
                             ui.spinner();
-                        } else if ui.small_button("Refresh").clicked() {
+                        } else if ui.small_button(t("Refresh")).clicked() {
                             self.admin.loaded = false;
                         }
-                        ui.add(egui::TextEdit::singleline(&mut self.admin.filter).hint_text("Search by name").desired_width(200.0));
+                        ui.add(egui::TextEdit::singleline(&mut self.admin.filter).hint_text(t("Search by name")).desired_width(200.0));
                     });
                 });
                 let wanted = self.admin.filter.trim().to_lowercase();
                 let shown: Vec<User> = self.admin.users.iter().filter(|u| wanted.is_empty() || u.username.to_lowercase().contains(&wanted) || u.display_name.to_lowercase().contains(&wanted)).cloned().collect();
                 if shown.is_empty() {
-                    theme::muted(ui, &p, if self.admin.loaded { "No account matches." } else { "Loading…" });
+                    theme::muted(ui, &p, if self.admin.loaded { t("No account matches.") } else { t("Loading…") });
                 }
                 // Only the rows in view are drawn, so long lists stay quick.
                 let row_height = 34.0;
@@ -174,20 +176,20 @@ impl App {
                             } else if user.is_admin() {
                                 theme::tag(ui, "admin", p.accent_ink, p.accent);
                             }
-                            theme::small(ui, &p, if user.last_seen.is_empty() { "never signed in".to_string() } else { format!("last active {}", user.last_seen) });
+                            theme::small(ui, &p, if user.last_seen.is_empty() { t("never signed in").to_string() } else { tr!("last active {}", user.last_seen) });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button(RichText::new("Delete").color(p.bad)).clicked() {
-                                    self.confirm = Some(Confirm { question: format!("Delete the account “{}” and its stored conversations? This cannot be undone.", user.display_name), action: ConfirmAction::DeleteAccount(user.id) });
+                                if ui.small_button(RichText::new(t("Delete")).color(p.bad)).clicked() {
+                                    self.confirm = Some(Confirm { question: tr!("Delete the account “{}” and its stored conversations? This cannot be undone.", user.display_name), action: ConfirmAction::DeleteAccount(user.id) });
                                 }
-                                if ui.small_button(if user.disabled { "Enable" } else { "Disable" }).on_hover_text("A disabled account cannot sign in; its conversations are kept").clicked() {
+                                if ui.small_button(if user.disabled { t("Enable") } else { t("Disable") }).on_hover_text(t("A disabled account cannot sign in; its conversations are kept")).clicked() {
                                     let change = UserChange { id: user.id, disabled: Some(!user.disabled), ..Default::default() };
-                                    let done = if user.disabled { "Account enabled." } else { "Account disabled and signed out everywhere." };
+                                    let done = if user.disabled { t("Account enabled.") } else { t("Account disabled and signed out everywhere.") };
                                     self.admin.action.start(ui.ctx(), move || org::admin_update_user(&change).map(|_| done.to_string()));
                                 }
-                                if ui.small_button("New password").clicked() {
+                                if ui.small_button(t("New password")).clicked() {
                                     self.admin.reset = Some((user.id, org::suggest_password()));
                                 }
-                                if ui.small_button(format!("Conversations ({})", user.chats)).clicked() {
+                                if ui.small_button(tr!("Conversations ({})", user.chats)).clicked() {
                                     self.admin.viewing = Some(user.clone());
                                     self.admin.chats.clear();
                                     self.admin.chat = None;
@@ -200,14 +202,14 @@ impl App {
                             let id = *id;
                             let mut close = false;
                             ui.horizontal(|ui| {
-                                theme::small(ui, &p, "New password:");
+                                theme::small(ui, &p, t("New password:"));
                                 ui.add(egui::TextEdit::singleline(password).font(egui::TextStyle::Monospace).desired_width(160.0));
-                                if theme::primary(ui, &p, "Set", password.chars().count() >= 8).clicked() {
+                                if theme::primary(ui, &p, t("Set"), password.chars().count() >= 8).clicked() {
                                     let change = UserChange { id, password: Some(password.clone()), ..Default::default() };
-                                    self.admin.action.start(ui.ctx(), move || org::admin_update_user(&change).map(|_| "Password changed. The person is signed out everywhere and must use the new one.".to_string()));
+                                    self.admin.action.start(ui.ctx(), move || org::admin_update_user(&change).map(|_| t("Password changed. The person is signed out everywhere and must use the new one.").to_string()));
                                     close = true;
                                 }
-                                if ui.small_button("Cancel").clicked() {
+                                if ui.small_button(t("Cancel")).clicked() {
                                     close = true;
                                 }
                             });
@@ -218,7 +220,7 @@ impl App {
                     }
                 });
             });
-            theme::small(ui, &p, "People are told on the sign-in screen that administrators can read the conversations of their organisation account. Mail, documents and pictures stay on each person's own PC and are not stored here.");
+            theme::small(ui, &p, t("People are told on the sign-in screen that administrators can read the conversations of their organisation account. Mail, documents and pictures stay on each person's own PC and are not stored here."));
         });
     }
 
@@ -226,25 +228,25 @@ impl App {
     fn admin_conversations(&mut self, ui: &mut egui::Ui, user: &User) {
         let p = self.palette;
         theme::page(ui, |ui| {
-            if ui.small_button("‹ All accounts").clicked() {
+            if ui.small_button(t("‹ All accounts")).clicked() {
                 self.admin.viewing = None;
                 return;
             }
             theme::eyebrow(ui, &p, "management");
-            theme::title(ui, &p, &user.display_name, &format!("{} · {} · created {} · {} requests", user.username, if user.is_admin() { "administrator" } else { "user" }, user.created_at, user.requests));
+            theme::title(ui, &p, &user.display_name, &tr!("{} · {} · created {} · {} requests", user.username, if user.is_admin() { "administrator" } else { "user" }, user.created_at, user.requests));
 
             if let Some(chat) = self.admin.chat.clone() {
-                if ui.small_button("‹ Conversations").clicked() {
+                if ui.small_button(t("‹ Conversations")).clicked() {
                     self.admin.chat = None;
                     return;
                 }
                 theme::card(ui, &p, |ui| {
                     theme::h2(ui, &p, &chat.title);
-                    theme::small(ui, &p, format!("Model: {}", chat.model));
+                    theme::small(ui, &p, tr!("Model: {}", chat.model));
                     for message in &chat.messages {
                         ui.add_space(6.0);
                         let mine = message.role == "user";
-                        ui.label(RichText::new(if mine { user.display_name.as_str() } else { "Assistant" }).monospace().size(12.0).color(p.faint));
+                        ui.label(RichText::new(if mine { user.display_name.as_str() } else { t("Assistant") }).monospace().size(12.0).color(p.faint));
                         ui.add(egui::Label::new(RichText::new(&message.content).color(if mine { p.ink } else { p.muted })).wrap());
                     }
                 });
@@ -255,7 +257,7 @@ impl App {
                 if self.admin.chats_task.running() || self.admin.chat_task.running() {
                     ui.spinner();
                 } else if self.admin.chats.is_empty() {
-                    theme::muted(ui, &p, "No conversations stored for this account.");
+                    theme::muted(ui, &p, t("No conversations stored for this account."));
                 }
                 for summary in self.admin.chats.clone() {
                     ui.horizontal(|ui| {
@@ -264,7 +266,7 @@ impl App {
                             self.admin.chat_task.start(ui.ctx(), move || org::admin_chat(user_id, &chat_id));
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            theme::small(ui, &p, format!("{} · {} messages", summary.updated_at, summary.messages));
+                            theme::small(ui, &p, tr!("{} · {} messages", summary.updated_at, summary.messages));
                         });
                     });
                 }
