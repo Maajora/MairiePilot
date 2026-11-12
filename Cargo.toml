@@ -1,0 +1,56 @@
+[package]
+name = "localpilot"
+version = "0.1.0"
+edition = "2021"
+description = "Scan your PC, get the right open-weight model from Hugging Face, chat with it, connect it to your documents and tools, and specialise it."
+license = "MIT"
+
+[dependencies]
+eframe = "0.29"
+egui_commonmark = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", features = ["json"] }
+sysinfo = "0.32"
+rfd = "0.15"
+dirs = "5"
+open = "5"
+chrono = "0.4"
+regex = "1"
+base64 = "0.22"
+sha2 = "0.10"
+rand = "0.8"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+pdf-extract = "0.7"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+imap = "2"
+native-tls = "0.2"
+mailparse = "0.18.0"
+lettre = "0.11"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+
+# Keeps the app snappy in debug builds too.
+[profile.dev.package."*"]
+opt-level = 2
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["async-secret-service", "async-io", "crypto-rust"] }
+
+[package.metadata.bundle]
+name = "LocalPilot"
+identifier = "app.localpilot.desktop"
+category = "Productivity"
+short_description = "A private AI assistant matched to your PC"

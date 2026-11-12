@@ -1,0 +1,671 @@
+//! The application window: shared state, background work, and the sidebar.
+//! Each screen lives in its own file under `ui/`.
+use crate::ui::theme::{self, Palette};
+use crate::ui::mail_view::MailState;
+use crate::{catalog, chat, finetune, hardware, ollama, share, store};
+use eframe::egui::{self, Color32, RichText};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum View {
+    Chat,
+    Mail,
+    Pc,
+    Knowledge,
+    Connections,
+    Personas,
+    Settings,
+}
+
+/// Work done off the interface thread, with a place for its result.
+pub enum Task<T> {
+    Idle,
+    Running,
+    Done(Result<T, String>),
+}
+
+pub struct Slot<T>(Arc<Mutex<Task<T>>>);
+
+impl<T: Send + 'static> Slot<T> {
+    pub fn new() -> Self {
+        Self(Arc::new(Mutex::new(Task::Idle)))
+    }
+
+    pub fn running(&self) -> bool {
+        matches!(*self.0.lock().unwrap(), Task::Running)
+    }
+
+    /// Start `work` in the background unless it is already running.
+    pub fn start(&self, ctx: &egui::Context, work: impl FnOnce() -> Result<T, String> + Send + 'static) {
+        let mut state = self.0.lock().unwrap();
+        if matches!(*state, Task::Running) {
+            return;
+        }
+        *state = Task::Running;
+        let (slot, ctx) = (self.0.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let result = work();
+            *slot.lock().unwrap() = Task::Done(result);
+            ctx.request_repaint();
+        });
+    }
+
+    /// The result, once, when the work has finished.
+    pub fn take(&self) -> Option<Result<T, String>> {
+        let mut state = self.0.lock().unwrap();
+        if matches!(*state, Task::Done(_)) {
+            if let Task::Done(result) = std::mem::replace(&mut *state, Task::Idle) {
+                return Some(result);
+            }
+        }
+        None
+    }
+}
+
+/// What is known about the model runtime.
+#[derive(Default)]
+pub struct Runtime {
+    pub checked: bool,
+    pub running: bool,
+    pub installed: bool,
+    pub version: String,
+    pub models: Vec<ollama::Installed>,
+}
+
+pub enum PullState {
+    Downloading,
+    Failed(String),
+}
+
+/// A model download in progress.
+pub struct Pull {
+    pub done: u64,
+    pub total: u64,
+    pub step: String,
+    pub state: PullState,
+    pub cancel: Arc<AtomicBool>,
+}
+
+/// A question the user must answer before something is removed.
+pub struct Confirm {
+    pub question: String,
+    pub action: ConfirmAction,
+}
+
+pub enum ConfirmAction {
+    DeleteModel(String),
+    DeleteChat(String),
+    RemoveFolder(String),
+    DeletePersona(String),
+}
+
+/// The "add to calendar" review window.
+pub struct CalendarUi {
+    pub task: Slot<Vec<crate::calendar::Event>>,
+    /// Events found, each with its "include" tick.
+    pub events: Vec<(bool, crate::calendar::Event)>,
+    pub open: bool,
+}
+
+/// State of the "use another computer's AI" card.
+pub struct SharingUi {
+    pub peers: Vec<share::Peer>,
+    pub searched: bool,
+    pub search: Slot<Vec<share::Peer>>,
+    /// (address, access code, computer name) once a connection has been checked.
+    pub connect: Slot<(String, String, String)>,
+    pub chosen: Option<share::Peer>,
+    pub address: String,
+    pub code: String,
+    pub error: String,
+    /// Name being typed for a new person on the sharing computer.
+    pub new_person: String,
+}
+
+/// The persona being written on the "Personas & training" screen.
+pub struct PersonaForm {
+    /// Ollama name when editing an existing persona.
+    pub editing: Option<String>,
+    pub template: usize,
+    pub name: String,
+    pub base: String,
+    pub system: String,
+    pub temperature: f64,
+    pub examples: Vec<finetune::Example>,
+    pub train_base: String,
+    pub train_epochs: u32,
+}
+
+pub struct App {
+    pub view: View,
+    pub palette: Palette,
+    pub logo: egui::TextureHandle,
+    dark: Option<bool>,
+    pub settings: store::Settings,
+
+    pub runtime: Runtime,
+    runtime_task: Slot<Runtime>,
+    runtime_checked_at: Instant,
+    /// Set by background work when the list of models has changed.
+    pub models_changed: Arc<AtomicBool>,
+    pub starting_runtime: Slot<bool>,
+
+    pub profile: Option<hardware::Profile>,
+    pub profile_task: Slot<hardware::Profile>,
+    pub catalog: catalog::Catalog,
+    pub catalog_task: Slot<catalog::Catalog>,
+    pub focus: catalog::Focus,
+    pub recommendation: Option<catalog::Recommendation>,
+    pub pulls: Arc<Mutex<HashMap<String, Pull>>>,
+    /// Measured tokens/second per model; None while measuring.
+    pub speeds: Arc<Mutex<HashMap<String, Option<Result<f64, String>>>>>,
+
+    pub chats: Vec<chat::ChatInfo>,
+    pub chat: Option<chat::Chat>,
+    pub input: String,
+    pub live: Option<chat::Handle>,
+    pub markdown: egui_commonmark::CommonMarkCache,
+    pub focus_input: bool,
+
+    pub folder_input: String,
+    pub folder_error: String,
+
+    pub op_url: String,
+    pub op_token: String,
+    pub op_test: Slot<String>,
+    pub op_message: Option<Result<String, String>>,
+
+    pub personas: Vec<finetune::Persona>,
+    pub form: PersonaForm,
+    pub persona_task: Slot<finetune::Persona>,
+    pub draft_task: Slot<Vec<finetune::Example>>,
+    pub plan: Option<finetune::Plan>,
+    pub plan_task: Slot<finetune::Plan>,
+    pub training: Option<finetune::JobHandle>,
+
+    pub mail: MailState,
+    /// Pictures waiting to be sent with the next message.
+    pub attachments: Vec<String>,
+    pub thumbnails: HashMap<u64, egui::TextureHandle>,
+    pub calendar: CalendarUi,
+    /// Access to the Mac's calendars: ("granted" / "denied" / "undetermined", calendars that accept events).
+    pub mac_calendar: Option<(String, Vec<String>)>,
+    pub mac_calendar_task: Slot<(String, Vec<String>)>,
+    pub sharing: SharingUi,
+
+    pub confirm: Option<Confirm>,
+    toast: Option<(String, Instant)>,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let settings = store::settings();
+        theme::install_fonts(&cc.egui_ctx);
+        let app = Self {
+            view: View::Chat,
+            palette: Palette::of(true),
+            logo: theme::texture(&cc.egui_ctx, "logo", include_bytes!("../assets/brand/logo-mark.png")),
+            dark: None,
+            runtime: Runtime::default(),
+            runtime_task: Slot::new(),
+            runtime_checked_at: Instant::now(),
+            models_changed: Arc::new(AtomicBool::new(false)),
+            starting_runtime: Slot::new(),
+            profile: None,
+            profile_task: Slot::new(),
+            catalog: catalog::load(),
+            catalog_task: Slot::new(),
+            focus: catalog::Focus::General,
+            recommendation: None,
+            pulls: Default::default(),
+            speeds: Default::default(),
+            chats: chat::list(),
+            chat: None,
+            input: String::new(),
+            live: None,
+            markdown: Default::default(),
+            focus_input: true,
+            folder_input: String::new(),
+            folder_error: String::new(),
+            op_url: settings.openproject_url.clone(),
+            op_token: String::new(),
+            op_test: Slot::new(),
+            op_message: None,
+            personas: finetune::personas(),
+            form: PersonaForm {
+                editing: None,
+                template: 0,
+                name: String::new(),
+                base: String::new(),
+                system: String::new(),
+                temperature: 0.5,
+                examples: Vec::new(),
+                train_base: String::new(),
+                train_epochs: 3,
+            },
+            persona_task: Slot::new(),
+            draft_task: Slot::new(),
+            plan: None,
+            plan_task: Slot::new(),
+            training: None,
+            mail: MailState::new(),
+            attachments: Vec::new(),
+            thumbnails: HashMap::new(),
+            calendar: CalendarUi { task: Slot::new(), events: Vec::new(), open: false },
+            mac_calendar: None,
+            mac_calendar_task: Slot::new(),
+            sharing: SharingUi { peers: Vec::new(), searched: false, search: Slot::new(), connect: Slot::new(), chosen: None, address: String::new(), code: String::new(), error: String::new(), new_person: String::new() },
+            confirm: None,
+            toast: None,
+            settings,
+        };
+        let mut app = app;
+        app.apply_arguments();
+        app.scan_hardware(&cc.egui_ctx);
+        app.check_calendar_access(&cc.egui_ctx, false);
+        if app.settings.share_enabled && !app.settings.remote() {
+            // An access code from before per-person accounts becomes a person.
+            if app.settings.share_people.is_empty() && !app.settings.share_key.is_empty() {
+                app.settings.share_people.push(store::Person { name: "Everyone".into(), code: std::mem::take(&mut app.settings.share_key) });
+                app.save_settings();
+            }
+            share::set_people(app.settings.share_people.clone());
+            if let Err(error) = share::start() {
+                app.toast(error);
+            }
+        }
+        app.refresh_runtime(&cc.egui_ctx);
+        // Bring the model runtime up if it is installed but not running.
+        app.starting_runtime.start(&cc.egui_ctx, || Ok(ollama::start()));
+        app
+    }
+
+    /// Command-line options: `--view <screen>` opens on that screen and
+    /// `--chat <id>` opens a saved conversation.
+    fn apply_arguments(&mut self) {
+        let args: Vec<String> = std::env::args().collect();
+        let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
+        if let Some(view) = value("--view") {
+            self.view = match view.as_str() {
+                "pc" => View::Pc,
+                "documents" => View::Knowledge,
+                "connections" => View::Connections,
+                "personas" => View::Personas,
+                "settings" => View::Settings,
+                "mail" => View::Mail,
+                _ => View::Chat,
+            };
+        }
+        if let Some(id) = value("--chat") {
+            self.chat = chat::load(id);
+        }
+    }
+
+    pub fn toast(&mut self, text: impl Into<String>) {
+        self.toast = Some((text.into(), Instant::now()));
+    }
+
+    pub fn refresh_runtime(&self, ctx: &egui::Context) {
+        self.runtime_task.start(ctx, || {
+            let status = ollama::status();
+            let models = if status.running { ollama::list().unwrap_or_default() } else { Vec::new() };
+            Ok(Runtime { checked: true, running: status.running, installed: status.installed, version: status.version, models })
+        });
+    }
+
+    /// Measure the computer that runs the models: this one, or the one
+    /// whose AI this PC is using.
+    pub fn scan_hardware(&self, ctx: &egui::Context) {
+        let settings = self.settings.clone();
+        self.profile_task.start(ctx, move || {
+            if settings.remote() {
+                if let Ok((_, Some(specs))) = share::hello(&settings.ollama_url, &settings.remote_key) {
+                    return Ok(hardware::evaluate(specs));
+                }
+            }
+            Ok(hardware::detect())
+        });
+    }
+
+    /// Find out whether the Mac's calendars may be used; with `ask`, show the
+    /// system's permission question first.
+    pub fn check_calendar_access(&self, ctx: &egui::Context, ask: bool) {
+        if !crate::mac_calendar::available() {
+            return;
+        }
+        self.mac_calendar_task.start(ctx, move || {
+            let access = if ask { crate::mac_calendar::request_access() } else { crate::mac_calendar::access() };
+            let calendars = if access == "granted" { crate::mac_calendar::writable_calendars().unwrap_or_default() } else { Vec::new() };
+            Ok((access, calendars))
+        });
+    }
+
+    pub fn save_settings(&mut self) {
+        store::save_settings(&self.settings);
+    }
+
+    /// Installed models that can hold a conversation.
+    pub fn chat_models(&self) -> Vec<String> {
+        self.runtime.models.iter().filter(|m| !m.is_helper()).map(|m| m.name.clone()).collect()
+    }
+
+    pub fn is_installed(&self, name: &str) -> bool {
+        self.runtime.models.iter().any(|m| m.name == name)
+    }
+
+    /// A friendly name for a model: the persona's name, or the tidy model id.
+    pub fn model_label(&self, name: &str) -> String {
+        let bare = name.trim_end_matches(":latest");
+        if let Some(persona) = self.personas.iter().find(|p| p.name == bare) {
+            return format!("{} ({})", persona.display_name, if persona.trained { "trained" } else { "persona" });
+        }
+        bare.trim_start_matches("hf.co/").to_string()
+    }
+
+    pub fn recompute_recommendation(&mut self) {
+        self.recommendation = self.profile.as_ref().map(|p| catalog::recommend(p, &self.catalog, self.focus));
+    }
+
+    /// Start downloading a model; progress is shown wherever the model is listed.
+    pub fn start_pull(&mut self, ctx: &egui::Context, name: String) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.pulls.lock().unwrap().insert(name.clone(), Pull { done: 0, total: 0, step: "Starting…".into(), state: PullState::Downloading, cancel: cancel.clone() });
+        let (pulls, changed, ctx) = (self.pulls.clone(), self.models_changed.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let result = ollama::pull(&name, &cancel, |done, total, step| {
+                if let Some(pull) = pulls.lock().unwrap().get_mut(&name) {
+                    pull.done = done;
+                    pull.total = total;
+                    pull.step = step.to_string();
+                }
+                ctx.request_repaint();
+            });
+            let mut pulls = pulls.lock().unwrap();
+            match result {
+                Err(error) if !cancel.load(Ordering::Relaxed) => {
+                    if let Some(pull) = pulls.get_mut(&name) {
+                        let lower = error.to_lowercase();
+                        pull.state = PullState::Failed(if lower.contains("newer version") || lower.contains("unknown model architecture") || lower.contains("unsupported") {
+                            format!("Your Ollama version cannot run this model yet. Update Ollama, or pick another model. ({error})")
+                        } else {
+                            error
+                        });
+                    }
+                }
+                _ => {
+                    pulls.remove(&name);
+                }
+            }
+            changed.store(true, Ordering::Relaxed);
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn new_chat(&mut self) {
+        if let Some(live) = &self.live {
+            live.cancel.store(true, Ordering::Relaxed);
+        }
+        self.live = None;
+        self.chat = None;
+        self.view = View::Chat;
+        self.focus_input = true;
+    }
+
+    fn open_chat(&mut self, id: &str) {
+        self.new_chat();
+        self.chat = chat::load(id);
+    }
+
+    /// Pick up results of background work and keep derived state current.
+    fn housekeeping(&mut self, ctx: &egui::Context) {
+        if let Some(Ok(runtime)) = self.runtime_task.take() {
+            self.runtime = runtime;
+            // Make sure the default model is one that is actually installed.
+            let models = self.chat_models();
+            if !models.contains(&self.settings.default_model) {
+                self.settings.default_model = models.first().cloned().unwrap_or_default();
+                self.save_settings();
+            }
+            if self.runtime.checked && self.chat.is_none() && self.view == View::Chat && models.is_empty() {
+                self.view = View::Pc; // first run: start with the PC check
+            }
+        }
+        if self.starting_runtime.take().is_some() || self.models_changed.swap(false, Ordering::Relaxed) {
+            self.personas = finetune::personas();
+            self.refresh_runtime(ctx);
+        }
+        // Notice the runtime being started or stopped outside the app.
+        if self.runtime_checked_at.elapsed() > Duration::from_secs(if self.runtime.running { 30 } else { 5 }) {
+            self.runtime_checked_at = Instant::now();
+            self.refresh_runtime(ctx);
+        }
+        if let Some(Ok(state)) = self.mac_calendar_task.take() {
+            self.mac_calendar = Some(state);
+        }
+        if let Some(Ok(profile)) = self.profile_task.take() {
+            if !self.settings.remote() {
+                share::set_specs(profile.specs.clone());
+            }
+            self.profile = Some(profile);
+            self.recompute_recommendation();
+            self.plan = None;
+        }
+        if let Some(result) = self.catalog_task.take() {
+            match result {
+                Ok(catalog) => {
+                    self.toast(format!("Catalog updated: {} models.", catalog.models.len()));
+                    self.catalog = catalog;
+                    self.recompute_recommendation();
+                }
+                Err(error) => self.toast(error),
+            }
+        }
+        if !self.pulls.lock().unwrap().is_empty() || self.live.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        } else {
+            ctx.request_repaint_after(Duration::from_secs(5));
+        }
+    }
+
+    fn sidebar(&mut self, ctx: &egui::Context) {
+        let p = self.palette;
+        egui::SidePanel::left("sidebar")
+            .exact_width(244.0)
+            .resizable(false)
+            .frame(egui::Frame::none().fill(p.side).inner_margin(egui::Margin::symmetric(12.0, 14.0)))
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                // The Ofloz mark beside the app's name.
+                ui.horizontal(|ui| {
+                    let size = self.logo.size_vec2();
+                    let height = 38.0;
+                    ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(self.logo.id(), size)).fit_to_exact_size(egui::vec2(height * size.x / size.y, height)));
+                    ui.label(RichText::new("LocalPilot").size(17.0).color(Color32::from_rgb(0xf5, 0xf5, 0xf7)));
+                });
+                ui.add_space(12.0);
+                let new_chat = egui::Button::new(RichText::new("New chat").color(Color32::from_rgb(0x1d, 0x1d, 0x1f))).fill(Color32::from_rgb(0xf5, 0xf5, 0xf7)).stroke(egui::Stroke::NONE).rounding(99.0);
+                if ui.add_sized([ui.available_width(), 32.0], new_chat).clicked() {
+                    self.new_chat();
+                }
+                ui.add_space(10.0);
+
+                let items = [
+                    (View::Chat, "Chat"),
+                    (View::Mail, "Mail"),
+                    (View::Pc, "This PC & models"),
+                    (View::Knowledge, "Documents & NAS"),
+                    (View::Connections, "Connections"),
+                    (View::Personas, "Personas & training"),
+                    (View::Settings, "Settings"),
+                ];
+                for (view, label) in items {
+                    if side_item(ui, &p, label, self.view == view, None, true).0 {
+                        self.view = view;
+                    }
+                }
+
+                ui.add_space(10.0);
+                ui.label(RichText::new("[ conversations ]").monospace().size(11.5).color(p.side_muted));
+
+                // The runtime indicator is pinned to the bottom; the list scrolls above it.
+                egui::TopBottomPanel::bottom("runtime_status").frame(egui::Frame::none().inner_margin(egui::Margin { top: 8.0, ..Default::default() })).show_separator_line(false).show_inside(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 16.0), egui::Sense::hover());
+                        let colour = if !self.runtime.checked { p.side_muted } else if self.runtime.running { p.good } else { p.bad };
+                        ui.painter().circle_filled(rect.center(), 4.0, colour);
+                        let text = if !self.runtime.checked {
+                            "Checking the model runtime…".to_string()
+                        } else if self.runtime.running {
+                            if self.settings.remote() { format!("Using {}", self.settings.remote_name) } else { format!("Runtime ready · Ollama {}", self.runtime.version) }
+                        } else {
+                            if self.settings.remote() { format!("{} is not reachable", self.settings.remote_name) } else { "Model runtime not running".to_string() }
+                        };
+                        ui.label(RichText::new(text).monospace().size(11.5).color(p.side_muted));
+                    });
+                });
+
+                let current = self.chat.as_ref().map(|c| c.id.clone());
+                let mut open = None;
+                let mut delete = None;
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    for info in &self.chats {
+                        let selected = current.as_deref() == Some(info.id.as_str());
+                        let (clicked, removed) = side_item(ui, &p, &info.title, selected, Some("Delete conversation"), false);
+                        if clicked {
+                            open = Some(info.id.clone());
+                        }
+                        if removed {
+                            delete = Some((info.id.clone(), info.title.clone()));
+                        }
+                    }
+                });
+                if let Some(id) = open {
+                    self.open_chat(&id);
+                }
+                if let Some((id, title)) = delete {
+                    self.confirm = Some(Confirm { question: format!("Delete the conversation “{title}”?"), action: ConfirmAction::DeleteChat(id) });
+                }
+            });
+    }
+
+    fn confirm_dialog(&mut self, ctx: &egui::Context) {
+        let Some(confirm) = &self.confirm else { return };
+        let p = self.palette;
+        let mut decision = None;
+        egui::Window::new("Please confirm")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0])
+            .frame(egui::Frame::window(&ctx.style()).inner_margin(18.0))
+            .show(ctx, |ui| {
+                ui.set_max_width(380.0);
+                ui.label(&confirm.question);
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if theme::primary(ui, &p, "Yes, go ahead", true).clicked() {
+                        decision = Some(true);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        decision = Some(false);
+                    }
+                });
+            });
+        let Some(approved) = decision else { return };
+        let confirm = self.confirm.take().unwrap();
+        if !approved {
+            return;
+        }
+        match confirm.action {
+            ConfirmAction::DeleteChat(id) => {
+                chat::delete(&id);
+                if self.chat.as_ref().is_some_and(|c| c.id == id) {
+                    self.new_chat();
+                }
+                self.chats = chat::list();
+            }
+            ConfirmAction::DeleteModel(name) => {
+                if let Err(error) = ollama::delete(&name) {
+                    self.toast(error);
+                }
+                self.models_changed.store(true, Ordering::Relaxed);
+            }
+            ConfirmAction::RemoveFolder(id) => crate::knowledge::remove_source(&id),
+            ConfirmAction::DeletePersona(name) => {
+                if let Err(error) = finetune::delete_persona(&name) {
+                    self.toast(error);
+                }
+                self.models_changed.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    fn toast_overlay(&mut self, ctx: &egui::Context) {
+        let Some((text, since)) = &self.toast else { return };
+        if since.elapsed() > Duration::from_secs(5) {
+            self.toast = None;
+            return;
+        }
+        let p = self.palette;
+        egui::Area::new(egui::Id::new("toast")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -24.0]).order(egui::Order::Foreground).show(ctx, |ui| {
+            egui::Frame::none().fill(p.ink).rounding(99.0).inner_margin(egui::Margin::symmetric(18.0, 9.0)).show(ui, |ui| {
+                ui.set_max_width(520.0);
+                ui.label(RichText::new(text).color(p.paper));
+            });
+        });
+        ctx.request_repaint_after(Duration::from_millis(500));
+    }
+}
+
+/// One row in the sidebar. Returns (clicked, delete clicked).
+fn side_item(ui: &mut egui::Ui, p: &Palette, label: &str, selected: bool, delete_hint: Option<&str>, mono: bool) -> (bool, bool) {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
+    let hovered = response.hovered() || ui.rect_contains_pointer(rect);
+    if selected || hovered {
+        ui.painter().rect_filled(rect, 9.0, p.side_hover);
+    }
+    let room = if delete_hint.is_some() && hovered { width - 40.0 } else { width - 20.0 };
+    let colour = if selected { Color32::WHITE } else { p.side_ink };
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), if mono { egui::FontId::monospace(12.5) } else { egui::FontId::proportional(14.0) }, colour);
+    job.wrap = egui::text::TextWrapping { max_width: room, max_rows: 1, break_anywhere: true, ..Default::default() };
+    let galley = ui.fonts(|f| f.layout_job(job));
+    ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0), galley, colour);
+
+    let mut removed = false;
+    if let (Some(hint), true) = (delete_hint, hovered) {
+        let x_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 16.0, rect.center().y), egui::vec2(22.0, 22.0));
+        let x = ui.interact(x_rect, ui.id().with(("delete", label, rect.top() as i32)), egui::Sense::click()).on_hover_text(hint);
+        ui.painter().text(x_rect.center(), egui::Align2::CENTER_CENTER, "×", egui::FontId::proportional(16.0), if x.hovered() { Color32::WHITE } else { p.side_muted });
+        removed = x.clicked();
+    }
+    (response.clicked() && !removed, removed)
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Follow the system's light or dark appearance.
+        let dark = ctx.style().visuals.dark_mode;
+        if self.dark != Some(dark) {
+            self.dark = Some(dark);
+            self.palette = Palette::of(dark);
+            theme::apply(ctx, &self.palette, dark);
+        }
+        self.housekeeping(ctx);
+        self.sidebar(ctx);
+        let fill = self.palette.paper;
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(fill)).show(ctx, |ui| match self.view {
+            View::Chat => self.chat_view(ui),
+            View::Mail => self.mail_view(ui),
+            View::Pc => self.pc_view(ui),
+            View::Knowledge => self.knowledge_view(ui),
+            View::Connections => self.connections_view(ui),
+            View::Personas => self.personas_view(ui),
+            View::Settings => self.settings_view(ui),
+        });
+        self.confirm_dialog(ctx);
+        self.toast_overlay(ctx);
+    }
+}
