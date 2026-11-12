@@ -2,18 +2,19 @@
 
 A private AI assistant that runs on your own computer. LocalPilot looks at your PC, recommends the open-weight model from Hugging Face that suits it, installs it, and gives you a chat window — plus your documents, OpenProject, and specialised personas.
 
-Native desktop app for Windows, macOS and Linux, written in Rust (egui). No browser, no web server, no account.
+Native desktop app for Windows, macOS and Linux, written in Rust (egui). No browser and no web server; nothing is hosted by the vendor. Available in English and French.
 
 ## What it does
 
 - **This PC & models** — reads processor, memory, graphics card and disk, gives an AI score, and recommends a specific model and quantisation (with a higher-quality and a faster alternative). One click installs it. "Test speed" measures real tokens per second, and each model shows roughly how many conversations it can hold at the same time on this computer.
 - **Chat** — conversations are saved locally; answers stream in with formatting. "Think longer" turns on step-by-step reasoning for models that support it.
 - **Pictures and calendar** — attach or drop a picture into the chat (needs a model that can see images). "Add to calendar" finds the events in the conversation — a photo of a timetable, a message with dates — lets you correct them, then opens them in your calendar app or saves an `.ics` file to import into Google Calendar.
-- **Calendar (Mac)** — with access allowed on the Connections page, the assistant reads your calendar and adds, moves or deletes events in chat, across every account set up in the Mac's Calendar app (iCloud, Google, Exchange). Each change is shown for approval first.
-- **Mail** — connect a mailbox (IMAP/SMTP). The model summarises each message and flags the ones waiting for an answer. Type what the answer should say; it writes the reply; you read and edit it, and it is sent only when you press Send. The mailbox is opened read-only and the password is kept in the system keychain.
+- **Calendar** — the assistant reads your calendar and adds, moves or deletes events in chat, each change shown for approval first. Works with the Mac's calendars (every account set up in the Calendar app), with Outlook through the Microsoft sign-in, and with Google Calendar through the Google sign-in.
+- **Mail** — sign in with Microsoft (Outlook, Microsoft 365) or Google (Gmail) in the browser, or connect any other mailbox with its address and password (IMAP/SMTP). The model summarises each message and flags the ones waiting for an answer. Type what the answer should say; it writes the reply; you read and edit it, and it is sent only when you press Send.
 - **Documents & NAS** — add a folder (local, mapped network drive or `\\server\share`). PDF, Word, text, Markdown, CSV and HTML files are indexed on this PC and quoted in answers, with the file named.
 - **Connections** — OpenProject: the assistant can list projects and work packages, and create work packages or comments after you approve each one. Also shows the address other apps can use to reach your local models.
-- **Shared AI** — on a powerful computer, tick "Let other computers on this network use this computer's AI" (Connections). Add each person there to give them their own access code. On the others, press "Find computers", pick it and type that code. They then work as usual while the models run on the powerful one. Several people can use it at once, each with the model they choose; the host shows who is active, and removing a person cuts off only them.
+- **Organisation** — a company makes one powerful computer its server (Connections → Organisation server). It runs the models for everyone and keeps the organisation's accounts and conversations in a SQLite database on that computer only. People sign in from their own PCs with a username and password; several can work at once, each with the model they choose.
+- **Management** — administrators create, disable and delete accounts, reset passwords, see who is active, and can read the conversations of the organisation's accounts. Users are told so where they sign in. Mail, documents and pictures stay on each person's PC.
 - **Personas & training** — give a model a role (a secretary template is included) with instructions and example exchanges; ready in seconds. Experimental: LoRA fine-tuning on your examples.
 
 ## Install
@@ -63,20 +64,32 @@ The catalog (`assets/catalog-snapshot.json`, refreshable in the app) is built fr
 | `src/mail.rs` | Mailbox access, summaries, reply drafts, sending |
 | `src/calendar.rs` | Events from a conversation, `.ics` export |
 | `src/mac_calendar.rs`, `packaging/calendar-helper.swift` | Direct access to the Mac's calendars (EventKit) |
-| `src/share.rs` | Sharing the AI on the local network (relay, access code, discovery) |
+| `src/oauth.rs`, `src/cloud.rs` | Sign-in with Microsoft and Google; Outlook, Gmail and their calendars |
+| `src/calendar_tools.rs` | The assistant's calendar tools, for whichever calendar is connected |
+| `src/org.rs` | Organisation accounts: the server's database and the calls PCs make to it |
+| `src/share.rs` | The organisation server on the local network (sign-in, relay to the models, discovery) |
+| `src/i18n.rs`, `src/i18n_fr.rs` | Interface languages; the French text |
 | `src/finetune.rs`, `assets/train.py` | Personas and LoRA training |
 | `src/app.rs`, `src/ui/` | The window and its screens |
 
 Your data (conversations, settings, indexes) lives in the per-user application data folder, shown under Settings.
 
+## Setting up sign-in with Microsoft and Google
+
+Browser sign-in needs LocalPilot to be registered once with each provider, by you or your IT department (free). Settings → Sign-in setup lists the steps and takes the resulting identifiers. To build them into a release instead, set `LOCALPILOT_MICROSOFT_CLIENT_ID`, `LOCALPILOT_GOOGLE_CLIENT_ID` and `LOCALPILOT_GOOGLE_CLIENT_SECRET` when compiling.
+
+Company Microsoft 365 tenants often require an administrator to approve an outside app once. Google limits an unverified app to the test users listed in its consent screen.
+
 ## Known limits
 
-- Mail: summarising and reply drafting are tested with a real model, but connecting to a real mailbox (IMAP/SMTP) has not been exercised. Microsoft 365 and Outlook.com are not supported (they require OAuth sign-in). Sent replies are not copied to the Sent folder unless the provider does it itself (Gmail does). There is no voice input yet.
-- Shared AI: tested on one machine (access code, discovery, relayed chat); not yet across two computers. The connection is protected by the code but not encrypted, so use it on a trusted network.
-- Calendar: direct access is Mac-only and has been compiled and checked up to the permission step, not yet run against a real calendar. On Windows and Linux, events go through an `.ics` file. There is no direct Google Calendar sign-in (it would need an app registered with Google); on a Mac, add the Google account to the Calendar app instead.
-- Shared AI with many users: five simultaneous chats were tested on one machine. Each different model in use needs its own memory; when it runs out, requests queue.
-
-- Training runs a Python script (PyTorch + PEFT, then llama.cpp's converter) and has not been run end to end; treat it as experimental.
+- The organisation server talks to the PCs over the local network without encryption. Use it on an office network or a VPN, not across the internet.
+- Sign-in with Microsoft and Google, and the Outlook, Gmail and calendar connections behind it, are written against the providers' documented APIs but have not been run against real accounts.
+- Connecting to a real mailbox by address and password (IMAP/SMTP) has not been exercised either; summarising and reply drafting are tested with a real model. Replies sent that way are not copied to the Sent folder unless the provider does it itself.
+- The organisation features were tested on one machine acting as both server and PC, not yet across separate computers.
+- A person's conversations are copied to the server from the PC they are made on; signing in on a second PC does not bring them back.
+- Direct access to the Mac's calendars has been checked up to the permission step, not yet run against a real calendar.
+- Training runs a Python script (PyTorch + PEFT, then llama.cpp's converter) and has not been run end to end; treat it as experimental. It is not available from a PC signed in to a server.
 - The OpenProject connector follows the documented API v3 but has not been tried against a live server.
 - Hardware detection for AMD and Windows machines is written from documentation and untested on real hardware; NVIDIA detection relies on `nvidia-smi`.
+- Persona templates and a few technical messages are in English only. There is no voice input.
 - Scanned PDFs (images without text) are skipped; there is no OCR.
