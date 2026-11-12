@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 pub enum View {
     Chat,
     Mail,
+    Admin,
     Pc,
     Knowledge,
     Connections,
@@ -99,6 +100,7 @@ pub enum ConfirmAction {
     DeleteModel(String),
     DeleteChat(String),
     RemoveFolder(String),
+    DeleteAccount(i64),
     DeletePersona(String),
 }
 
@@ -110,19 +112,23 @@ pub struct CalendarUi {
     pub open: bool,
 }
 
-/// State of the "use another computer's AI" card.
+/// State of the organisation cards on the Connections page.
 pub struct SharingUi {
     pub peers: Vec<share::Peer>,
     pub searched: bool,
     pub search: Slot<Vec<share::Peer>>,
-    /// (address, access code, computer name) once a connection has been checked.
-    pub connect: Slot<(String, String, String)>,
+    /// (address, session, server name, account) once signed in.
+    pub connect: Slot<(String, String, String, crate::org::User)>,
     pub chosen: Option<share::Peer>,
     pub address: String,
-    pub code: String,
+    pub username: String,
+    pub password: String,
     pub error: String,
-    /// Name being typed for a new person on the sharing computer.
-    pub new_person: String,
+    /// The first administrator, when creating the organisation on the server.
+    pub admin_username: String,
+    pub admin_name: String,
+    pub admin_password: String,
+    pub create: Slot<()>,
 }
 
 /// The persona being written on the "Personas & training" screen.
@@ -199,6 +205,9 @@ pub struct App {
     pub signin_cancel: Arc<AtomicBool>,
     pub signin_for_mail: bool,
     pub sharing: SharingUi,
+    pub admin: crate::ui::admin_view::AdminUi,
+    /// Whether this computer holds an organisation (checked at start and after creating one).
+    pub org_exists: bool,
 
     pub confirm: Option<Confirm>,
     toast: Option<(String, Instant)>,
@@ -264,7 +273,9 @@ impl App {
             signin: Slot::new(),
             signin_cancel: Default::default(),
             signin_for_mail: false,
-            sharing: SharingUi { peers: Vec::new(), searched: false, search: Slot::new(), connect: Slot::new(), chosen: None, address: String::new(), code: String::new(), error: String::new(), new_person: String::new() },
+            sharing: SharingUi { peers: Vec::new(), searched: false, search: Slot::new(), connect: Slot::new(), chosen: None, address: String::new(), username: String::new(), password: String::new(), error: String::new(), admin_username: String::new(), admin_name: String::new(), admin_password: String::new(), create: Slot::new() },
+            admin: crate::ui::admin_view::AdminUi::new(),
+            org_exists: crate::org::exists(),
             confirm: None,
             toast: None,
             settings,
@@ -278,16 +289,16 @@ impl App {
             app.settings.calendar_source = "mac".into();
             app.save_settings();
         }
-        if app.settings.share_enabled && !app.settings.remote() {
-            // An access code from before per-person accounts becomes a person.
-            if app.settings.share_people.is_empty() && !app.settings.share_key.is_empty() {
-                app.settings.share_people.push(store::Person { name: "Everyone".into(), code: std::mem::take(&mut app.settings.share_key) });
-                app.save_settings();
-            }
-            share::set_people(app.settings.share_people.clone());
+        // On the organisation's server, start answering the other computers.
+        if app.settings.share_enabled && !app.settings.remote() && app.org_exists {
             if let Err(error) = share::start() {
                 app.toast(error);
             }
+        }
+        // Calendar access granted before there was a choice of calendars meant the Mac's.
+        if app.settings.calendar_source.is_empty() && app.settings.calendar_enabled && crate::mac_calendar::available() {
+            app.settings.calendar_source = "mac".into();
+            app.save_settings();
         }
         app.refresh_runtime(&cc.egui_ctx);
         // Bring the model runtime up if it is installed but not running.
@@ -308,6 +319,7 @@ impl App {
                 "personas" => View::Personas,
                 "settings" => View::Settings,
                 "mail" => View::Mail,
+                "management" => View::Admin,
                 _ => View::Chat,
             };
         }
@@ -574,9 +586,13 @@ impl App {
                     (View::Knowledge, "Documents & NAS"),
                     (View::Connections, "Connections"),
                     (View::Personas, "Personas & training"),
+                    (View::Admin, "Management"),
                     (View::Settings, "Settings"),
                 ];
                 for (view, label) in items {
+                    if view == View::Admin && !self.can_manage() {
+                        continue;
+                    }
                     if side_item(ui, &p, label, self.view == view, None, true).0 {
                         self.view = view;
                     }
@@ -594,7 +610,7 @@ impl App {
                         let text = if !self.runtime.checked {
                             "Checking the model runtime…".to_string()
                         } else if self.runtime.running {
-                            if self.settings.remote() { format!("Using {}", self.settings.remote_name) } else { format!("Runtime ready · Ollama {}", self.runtime.version) }
+                            if self.settings.remote() { format!("{} · on {}", self.settings.account_name, self.settings.remote_name) } else { format!("Runtime ready · Ollama {}", self.runtime.version) }
                         } else {
                             if self.settings.remote() { format!("{} is not reachable", self.settings.remote_name) } else { "Model runtime not running".to_string() }
                         };
@@ -668,6 +684,7 @@ impl App {
                 self.models_changed.store(true, Ordering::Relaxed);
             }
             ConfirmAction::RemoveFolder(id) => crate::knowledge::remove_source(&id),
+            ConfirmAction::DeleteAccount(id) => self.admin.action.start(ctx, move || crate::org::admin_delete_user(id).map(|_| "Account deleted.".to_string())),
             ConfirmAction::DeletePersona(name) => {
                 if let Err(error) = finetune::delete_persona(&name) {
                     self.toast(error);
@@ -734,6 +751,8 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(egui::Frame::none().fill(fill)).show(ctx, |ui| match self.view {
             View::Chat => self.chat_view(ui),
             View::Mail => self.mail_view(ui),
+            View::Admin if self.can_manage() => self.admin_view(ui),
+            View::Admin => self.chat_view(ui),
             View::Pc => self.pc_view(ui),
             View::Knowledge => self.knowledge_view(ui),
             View::Connections => self.connections_view(ui),

@@ -87,9 +87,11 @@ pub fn save(chat: &mut Chat) {
     let mut index: Vec<ChatInfo> = list().into_iter().filter(|c| c.id != chat.id).collect();
     index.push(ChatInfo { id: chat.id.clone(), title: chat.title.clone(), updated_at: chat.updated_at.clone() });
     let _ = store::write("chats/index.json", &index);
+    crate::org::sync_chat(chat);
 }
 
 pub fn delete(id: &str) {
+    crate::org::sync_chat_deleted(id);
     store::remove(&format!("chats/{id}.json"));
     let index: Vec<ChatInfo> = list().into_iter().filter(|c| c.id != id).collect();
     let _ = store::write("chats/index.json", &index);

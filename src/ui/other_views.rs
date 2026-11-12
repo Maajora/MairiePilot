@@ -296,45 +296,74 @@ impl App {
         });
     }
 
-    /// Two cards: lend this computer's AI to others, or borrow another's.
+    /// The organisation: make this computer its server, or sign in to it.
     fn sharing_cards(&mut self, ui: &mut egui::Ui) {
         let p = self.palette;
         if let Some(Ok(peers)) = self.sharing.search.take() {
             self.sharing.peers = peers;
             self.sharing.searched = true;
         }
+        if let Some(result) = self.sharing.create.take() {
+            match result {
+                Ok(()) => {
+                    self.org_exists = true;
+                    self.sharing.admin_password.clear();
+                    match share::start() {
+                        Ok(()) => self.settings.share_enabled = true,
+                        Err(error) => self.toast(error),
+                    }
+                    self.save_settings();
+                    self.toast("Organisation created. Add your people in the Management tab.");
+                }
+                Err(error) => self.sharing.error = error,
+            }
+        }
         if let Some(result) = self.sharing.connect.take() {
             match result {
-                Ok((url, code, name)) => {
+                Ok((url, session, server, account)) => {
                     self.settings.ollama_url = url;
-                    self.settings.remote_key = code;
-                    self.settings.remote_name = name.clone();
+                    self.settings.remote_key = session;
+                    self.settings.remote_name = server.clone();
+                    self.settings.account_username = account.username.clone();
+                    self.settings.account_name = account.display_name.clone();
+                    self.settings.account_role = account.role.clone();
                     self.settings.default_model.clear();
                     self.save_settings();
                     share::stop();
-                    self.sharing.code.clear();
+                    self.sharing.password.clear();
                     self.sharing.error.clear();
                     self.profile = None;
                     self.plan = None;
+                    self.admin = crate::ui::admin_view::AdminUi::new();
                     self.scan_hardware(ui.ctx());
                     self.refresh_runtime(ui.ctx());
-                    self.toast(format!("Connected. Models now run on {name}."));
+                    self.toast(format!("Signed in as {}. Models now run on {server}.", account.display_name));
                 }
                 Err(error) => self.sharing.error = error,
             }
         }
 
+        // ---- this PC is signed in to an organisation
         if self.settings.remote() {
             theme::card(ui, &p, |ui| {
                 ui.horizontal(|ui| {
-                    theme::h2(ui, &p, "Using another computer's AI");
-                    theme::tag(ui, "Connected", p.good, p.good.gamma_multiply(0.16));
+                    theme::h2(ui, &p, "Your organisation");
+                    theme::tag(ui, "Signed in", p.good, p.good.gamma_multiply(0.16));
                 });
-                theme::muted(ui, &p, format!("Models run on {}. Everything else — conversations, documents, mail — stays on this PC. That computer must be on, with LocalPilot open.", self.settings.remote_name));
-                if ui.button("Go back to this PC's own AI").clicked() {
+                ui.label(format!("{} ({}) on {}", self.settings.account_name, self.settings.account_username, self.settings.remote_name));
+                theme::muted(ui, &p, "Models run on your organisation's server. Your organisation's administrators can read the conversations you have while signed in. Mail, documents and pictures stay on this PC.");
+                if ui.button("Sign out").clicked() {
+                    // End the session on the server too, without waiting for it.
+                    let (url, session) = (self.settings.ollama_url.clone(), self.settings.remote_key.clone());
+                    std::thread::spawn(move || {
+                        let _ = ureq::post(&format!("{}/localpilot/logout", url.trim_end_matches('/'))).set("x-localpilot-key", &session).timeout(Duration::from_secs(5)).call();
+                    });
                     self.settings.ollama_url = store::LOCAL_OLLAMA.to_string();
                     self.settings.remote_key.clear();
                     self.settings.remote_name.clear();
+                    self.settings.account_username.clear();
+                    self.settings.account_name.clear();
+                    self.settings.account_role.clear();
                     self.settings.default_model.clear();
                     self.save_settings();
                     self.profile = None;
@@ -346,18 +375,47 @@ impl App {
             return;
         }
 
+        // ---- this PC as the organisation's server
         theme::card(ui, &p, |ui| {
             ui.horizontal(|ui| {
-                theme::h2(ui, &p, "Share this computer's AI");
-                if self.settings.share_enabled {
-                    theme::tag(ui, "Sharing", p.good, p.good.gamma_multiply(0.16));
+                theme::h2(ui, &p, "Organisation server");
+                if self.settings.share_enabled && self.org_exists {
+                    theme::tag(ui, "Serving", p.good, p.good.gamma_multiply(0.16));
                 }
             });
-            theme::muted(ui, &p, "Turn this on for a powerful computer, and the other PCs in the office can use its models from their own LocalPilot. Each person gets their own code.");
+            if !self.org_exists {
+                theme::muted(ui, &p, "For a company: make this (powerful) computer the server. It runs the models for everyone and keeps your organisation's accounts and conversations in a database on this computer only. Start by creating the first administrator.");
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        theme::field_label(ui, &p, "administrator username");
+                        ui.add(egui::TextEdit::singleline(&mut self.sharing.admin_username).hint_text("it.admin").desired_width(180.0));
+                    });
+                    ui.vertical(|ui| {
+                        theme::field_label(ui, &p, "full name");
+                        ui.add(egui::TextEdit::singleline(&mut self.sharing.admin_name).desired_width(200.0));
+                    });
+                    ui.vertical(|ui| {
+                        theme::field_label(ui, &p, "password (8 characters or more)");
+                        ui.add(egui::TextEdit::singleline(&mut self.sharing.admin_password).password(true).desired_width(200.0));
+                    });
+                });
+                ui.add_space(4.0);
+                if self.sharing.create.running() {
+                    ui.spinner();
+                } else if theme::primary(ui, &p, "Create the organisation", !self.sharing.admin_username.trim().is_empty() && self.sharing.admin_password.chars().count() >= 8).clicked() {
+                    let (username, name, password) = (self.sharing.admin_username.clone(), self.sharing.admin_name.clone(), self.sharing.admin_password.clone());
+                    self.sharing.error.clear();
+                    self.sharing.create.start(ui.ctx(), move || crate::org::create_user(&username, &name, &password, "admin").map(|_| ()));
+                }
+                if !self.sharing.error.is_empty() {
+                    ui.label(RichText::new(&self.sharing.error).color(p.bad));
+                }
+                return;
+            }
+
             let mut enabled = self.settings.share_enabled;
-            if ui.checkbox(&mut enabled, "Let other computers on this network use this computer's AI").changed() {
+            if ui.checkbox(&mut enabled, "Serve this computer's AI to the organisation's computers").changed() {
                 if enabled {
-                    share::set_people(self.settings.share_people.clone());
                     match share::start() {
                         Ok(()) => self.settings.share_enabled = true,
                         Err(error) => self.toast(error),
@@ -375,74 +433,34 @@ impl App {
                     theme::small(ui, &p, "· address");
                     ui.label(RichText::new(share::local_address().map(|a| format!("{a}:{}", share::PORT)).unwrap_or_else(|| "not connected to a network".into())).monospace());
                 });
-
-                // One account per person: their own code, removable on its own.
-                theme::field_label(ui, &p, "people who may connect");
                 let active = share::users();
-                let mut changed = false;
-                let mut remove = None;
-                if self.settings.share_people.is_empty() {
-                    theme::small(ui, &p, "Nobody yet. Add each person below and give them their code.");
-                }
-                egui::Grid::new("share_people").num_columns(4).spacing([22.0, 8.0]).show(ui, |ui| {
-                    for (i, person) in self.settings.share_people.iter_mut().enumerate() {
-                        ui.label(&person.name);
-                        ui.label(RichText::new(&person.code).monospace().size(16.0));
-                        match active.iter().find(|(name, _)| *name == person.name) {
-                            Some((_, computer)) if !computer.is_empty() => theme::tag(ui, &format!("active · {computer}"), p.good, p.good.gamma_multiply(0.16)),
-                            Some(_) => theme::tag(ui, "active", p.good, p.good.gamma_multiply(0.16)),
-                            None => theme::small(ui, &p, "not connected"),
-                        }
-                        ui.horizontal(|ui| {
-                            if ui.small_button("New code").on_hover_text("Their current code stops working; give them the new one").clicked() {
-                                person.code = share::new_key();
-                                changed = true;
-                            }
-                            if ui.small_button(RichText::new("Remove").color(p.bad)).on_hover_text("They can no longer use this computer's AI").clicked() {
-                                remove = Some(i);
-                            }
-                        });
-                        ui.end_row();
-                    }
-                });
-                if let Some(i) = remove {
-                    self.settings.share_people.remove(i);
-                    changed = true;
-                }
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.sharing.new_person).hint_text("Name, e.g. Marie").desired_width(200.0));
-                    let name = self.sharing.new_person.trim().to_string();
-                    let taken = self.settings.share_people.iter().any(|person| person.name.eq_ignore_ascii_case(&name));
-                    if ui.add_enabled(!name.is_empty() && !taken, egui::Button::new("Add person")).clicked() {
-                        self.settings.share_people.push(store::Person { name, code: share::new_key() });
-                        self.sharing.new_person.clear();
-                        changed = true;
-                    }
-                    if taken {
-                        theme::small(ui, &p, "That name is already in the list.");
-                    }
-                });
-                if changed {
-                    share::set_people(self.settings.share_people.clone());
-                    self.save_settings();
-                }
-                if !active.is_empty() {
+                if active.is_empty() {
+                    theme::small(ui, &p, "Nobody is using it right now.");
+                } else {
+                    theme::small(ui, &p, format!("In use by: {}", active.iter().map(|(person, computer)| if computer.is_empty() { person.clone() } else { format!("{person} ({computer})") }).collect::<Vec<_>>().join(", ")));
                     ui.ctx().request_repaint_after(Duration::from_secs(5));
+                }
+                if ui.button("Manage accounts").clicked() {
+                    self.view = crate::app::View::Admin;
                 }
                 ui.add_space(4.0);
                 theme::small(ui, &p, "Several people can work at the same time and each can pick any installed model. Every different model in use takes its own share of memory, so agreeing on one or two keeps answers fast; when memory is full, requests wait their turn.");
-                theme::small(ui, &p, "Keep LocalPilot open on this computer. The first time, your system may ask to allow network connections: accept. Use this on a network you trust — the connection is protected by the codes but not encrypted.");
+                theme::small(ui, &p, "Keep LocalPilot open on this computer. The first time, your system may ask to allow network connections: accept. Use it on your office network or a VPN — sign-ins and conversations are not encrypted on the way.");
             }
         });
 
+        // ---- signing in from an ordinary PC
+        if self.settings.share_enabled && self.org_exists {
+            return; // the server uses its own models
+        }
         theme::card(ui, &p, |ui| {
-            theme::h2(ui, &p, "Use another computer's AI");
-            theme::muted(ui, &p, "If this PC is modest, borrow the models of a stronger computer on the same network. You keep working here as usual.");
+            theme::h2(ui, &p, "Sign in to your organisation");
+            theme::muted(ui, &p, "Use the models on your organisation's server from this PC, with the account your administrator gave you.");
             ui.horizontal(|ui| {
                 if self.sharing.search.running() {
                     ui.spinner();
-                    ui.label("Looking for computers…");
-                } else if ui.button(if self.sharing.searched { "Look again" } else { "Find computers" }).clicked() {
+                    ui.label("Looking for the server…");
+                } else if ui.button(if self.sharing.searched { "Look again" } else { "Find the server" }).clicked() {
                     self.sharing.search.start(ui.ctx(), || Ok(share::discover(Duration::from_secs(5))));
                 }
             });
@@ -454,27 +472,31 @@ impl App {
                 }
             }
             if self.sharing.searched && self.sharing.peers.is_empty() && !self.sharing.search.running() {
-                theme::small(ui, &p, "None found. Check that sharing is turned on there, or type the address shown on that computer.");
+                theme::small(ui, &p, "None found. Type the address shown on the server computer.");
             }
             if self.sharing.searched || !self.sharing.address.is_empty() {
                 egui::Grid::new("remote_form").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-                    theme::small(ui, &p, "Address");
+                    theme::small(ui, &p, "Server address");
                     ui.add(egui::TextEdit::singleline(&mut self.sharing.address).hint_text("192.168.1.20:11435").desired_width(240.0));
                     ui.end_row();
-                    theme::small(ui, &p, "Access code");
-                    ui.add(egui::TextEdit::singleline(&mut self.sharing.code).hint_text("8 characters").desired_width(240.0));
+                    theme::small(ui, &p, "Username");
+                    ui.add(egui::TextEdit::singleline(&mut self.sharing.username).desired_width(240.0));
+                    ui.end_row();
+                    theme::small(ui, &p, "Password");
+                    ui.add(egui::TextEdit::singleline(&mut self.sharing.password).password(true).desired_width(240.0));
                     ui.end_row();
                 });
+                theme::small(ui, &p, "Your organisation's administrators can read the conversations you have while signed in.");
                 ui.horizontal(|ui| {
                     if self.sharing.connect.running() {
                         ui.spinner();
-                        ui.label("Connecting…");
-                    } else if theme::primary(ui, &p, "Connect", !self.sharing.address.trim().is_empty() && !self.sharing.code.trim().is_empty()).clicked() {
+                        ui.label("Signing in…");
+                    } else if theme::primary(ui, &p, "Sign in", !self.sharing.address.trim().is_empty() && !self.sharing.username.trim().is_empty() && !self.sharing.password.is_empty()).clicked() {
                         let address = self.sharing.address.trim().to_string();
                         let address = if address.contains(':') { address } else { format!("{address}:{}", share::PORT) };
-                        let (url, code) = (format!("http://{address}"), self.sharing.code.trim().to_uppercase());
+                        let (url, username, password) = (format!("http://{address}"), self.sharing.username.clone(), self.sharing.password.clone());
                         self.sharing.error.clear();
-                        self.sharing.connect.start(ui.ctx(), move || share::hello(&url, &code).map(|(name, _)| (url, code, name)));
+                        self.sharing.connect.start(ui.ctx(), move || crate::org::sign_in(&url, &username, &password).map(|(session, account, server)| (url, session, server, account)));
                     }
                     if !self.sharing.error.is_empty() {
                         ui.label(RichText::new(&self.sharing.error).color(p.bad));

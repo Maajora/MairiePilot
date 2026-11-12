@@ -141,49 +141,80 @@ fn training_produces_a_working_model() {
     assert!(reply.content.contains("BLUEBIRD"), "got: {}", reply.content);
 }
 
-#[test]
-#[ignore]
-fn another_computer_can_use_this_ones_ai_with_the_code_only() {
-    use crate::share;
-    let key = share::new_key();
+/// Create an organisation with an administrator and two people, and start serving.
+fn organisation() -> String {
+    use crate::{org, share};
+    org::reset_for_tests();
+    store::remove("organisation.db");
+    org::create_user("it.admin", "IT Admin", "admin-password", "admin").unwrap();
+    org::create_user("marie", "Marie Curie", "radium-1898", "user").unwrap();
+    org::create_user("karim", "Karim Haddad", "karim-password", "user").unwrap();
     share::set_specs(crate::hardware::detect().specs);
-    share::set_people(vec![store::Person { name: "Marie".into(), code: key.clone() }, store::Person { name: "Karim".into(), code: "KARM2345".into() }]);
     share::start().unwrap();
     std::thread::sleep(Duration::from_millis(300));
-    let relay = format!("http://127.0.0.1:{}", share::PORT);
+    format!("http://127.0.0.1:{}", share::PORT)
+}
 
-    // The right code is welcomed and told about the hardware; a wrong one is refused.
-    let (name, specs) = share::hello(&relay, &key).unwrap();
-    assert!(!name.is_empty());
-    assert!(specs.unwrap().ram_gb > 1.0);
-    assert_eq!(share::hello(&relay, "WRONGKEY").unwrap_err(), "The access code is not correct.");
+/// Point this "PC" at the server as the given account.
+fn sign_in_as(server: &str, username: &str, password: &str) -> crate::org::User {
+    let (session, account, name) = crate::org::sign_in(server, username, password).unwrap();
+    let mut settings = store::settings();
+    settings.ollama_url = server.to_string();
+    settings.remote_key = session;
+    settings.remote_name = name;
+    settings.account_role = account.role.clone();
+    settings.share_enabled = false;
+    store::save_settings(&settings);
+    account
+}
 
-    // It announces itself on the network.
+#[test]
+#[ignore]
+fn people_sign_in_to_the_organisation_and_administrators_manage_it() {
+    use crate::{org, share};
+    let original = store::settings();
+    let server = organisation();
+
+    // Wrong passwords and unknown sessions get nothing.
+    assert_eq!(org::sign_in(&server, "marie", "wrong").unwrap_err(), "The username or password is not correct.");
+    assert!(share::hello(&server, &"0".repeat(64)).is_err());
+
+    // The server is found on the network.
     let found = share::discover(Duration::from_secs(4));
     assert!(found.iter().any(|p| p.name == share::host_name() && p.port == share::PORT), "not discovered");
 
-    // Through the relay, the app works as it does locally — including streaming.
-    let mut settings = store::settings();
-    let original = settings.clone();
-    settings.ollama_url = relay;
-    settings.remote_key = key;
-    settings.remote_name = name;
-    store::save_settings(&settings);
-    let listed = ollama::list();
+    // Marie signs in, uses a model through the server, and her conversation is copied there.
+    let marie = sign_in_as(&server, "marie", "radium-1898");
+    assert!(share::hello(&server, &store::settings().remote_key).unwrap().1.unwrap().ram_gb > 1.0);
+    assert!(ollama::list().unwrap().iter().any(|m| m.name == model()));
     let reply = ask(&model(), "Reply with exactly these two words: hello there");
-    // Removing Marie's account cuts her off at once; Karim is unaffected.
-    share::set_people(vec![store::Person { name: "Karim".into(), code: "KARM2345".into() }]);
-    let refused = ollama::list();
-    settings.remote_key = "KARM2345".into();
-    store::save_settings(&settings);
-    let karim = ollama::list();
+    assert!(reply.content.to_lowercase().contains("hello"), "got: {}", reply.content);
+    std::thread::sleep(Duration::from_millis(800)); // the copy is sent in the background
+    // An ordinary account cannot administer.
+    assert_eq!(org::admin_users().unwrap_err(), "Only administrators can do this.");
+
+    // The administrator sees everyone, reads Marie's conversation, and removes Karim.
+    sign_in_as(&server, "it.admin", "admin-password");
+    let users = org::admin_users().unwrap();
+    assert_eq!(users.len(), 3);
+    let listed = org::admin_chats(marie.id).unwrap();
+    assert_eq!(listed.len(), 1, "Marie's conversation was not stored");
+    let transcript = org::admin_chat(marie.id, &listed[0].id).unwrap();
+    assert!(transcript.messages.iter().any(|m| m.content.contains("hello there")));
+    let created = org::admin_create_user("paul", "Paul", "paul-password", "user").unwrap();
+    org::admin_update_user(&org::UserChange { id: created.id, disabled: Some(true), ..Default::default() }).unwrap();
+    assert!(org::sign_in(&server, "paul", "paul-password").unwrap_err().contains("disabled"));
+    let karim = users.iter().find(|u| u.username == "karim").unwrap();
+    let (karim_session, _, _) = org::sign_in(&server, "karim", "karim-password").unwrap();
+    org::admin_delete_user(karim.id).unwrap();
+    assert!(share::hello(&server, &karim_session).is_err(), "a deleted account kept its access");
+
+    // Clean up the conversation this test created on this "PC".
+    for info in chat::list() {
+        chat::delete(&info.id);
+    }
     store::save_settings(&original);
     share::stop();
-
-    assert!(listed.unwrap().iter().any(|m| m.name == model()));
-    assert!(reply.content.to_lowercase().contains("hello"), "got: {}", reply.content);
-    assert_eq!(refused.unwrap_err(), "The access code is not correct.");
-    assert!(karim.is_ok());
 }
 
 #[test]
@@ -255,22 +286,14 @@ fn a_picture_of_a_timetable_becomes_calendar_events() {
     assert!(calendar::to_ics(&events).matches("BEGIN:VEVENT").count() == 4);
 }
 
-/// Several people using the shared computer at the same moment all get
-/// their answers, and the host sees who is connected.
+/// Several people using the server at the same moment all get their answers.
 #[test]
 #[ignore]
-fn several_computers_can_chat_through_the_shared_ai_at_once() {
+fn several_people_can_chat_through_the_server_at_once() {
     use crate::share;
-    let key = share::new_key();
-    share::set_people(vec![store::Person { name: "Marie".into(), code: key.clone() }, store::Person { name: "Karim".into(), code: "KARM2345".into() }]);
-    share::start().unwrap();
-    std::thread::sleep(Duration::from_millis(300));
-    let mut settings = store::settings();
-    let original = settings.clone();
-    settings.ollama_url = format!("http://127.0.0.1:{}", share::PORT);
-    settings.remote_key = key;
-    settings.remote_name = "host".into();
-    store::save_settings(&settings);
+    let original = store::settings();
+    let server = organisation();
+    sign_in_as(&server, "marie", "radium-1898");
 
     let started = std::time::Instant::now();
     let people: Vec<_> = ["Paris", "Rome", "Madrid", "Lisbon", "Vienna"]
@@ -280,6 +303,9 @@ fn several_computers_can_chat_through_the_shared_ai_at_once() {
     let answers: Vec<(&str, chat::Message)> = people.into_iter().map(|p| p.join().unwrap()).collect();
     println!("5 simultaneous answers in {:.1}s", started.elapsed().as_secs_f32());
     let users = share::users();
+    for info in chat::list() {
+        chat::delete(&info.id);
+    }
     store::save_settings(&original);
     share::stop();
 
@@ -287,5 +313,5 @@ fn several_computers_can_chat_through_the_shared_ai_at_once() {
         let reply = &answers.iter().find(|(c, _)| *c == city).unwrap().1;
         assert!(reply.content.contains(country), "{city}: {}", reply.content);
     }
-    assert!(users.contains(&("Marie".to_string(), share::host_name())), "host did not see Marie: {users:?}");
+    assert!(users.iter().any(|(person, _)| person == "Marie Curie"), "the server did not see Marie: {users:?}");
 }

@@ -1,16 +1,19 @@
-//! Sharing one computer's AI with others on the same network.
+//! Serving one computer's AI to the organisation's other computers.
 //!
-//! The powerful PC turns sharing on: it then answers on the local network,
-//! protected by an access code, and announces itself so other PCs can find it
-//! without anyone typing an address. On the other PCs the app works as usual;
-//! only the model runs elsewhere.
+//! The server computer answers on the local network and announces itself so
+//! other PCs can find it without anyone typing an address. People sign in
+//! with their organisation account (see org.rs); every request then carries
+//! their session, so the server knows who is asking.
 //!
-//! Requests are relayed to the local Ollama as they are, so everything the app
-//! does locally (chat, model downloads, personas, document search) also works
-//! remotely. Traffic is not encrypted: this is meant for a trusted office or
-//! home network, not for the internet.
+//! Model requests are relayed to the local Ollama as they are, so everything
+//! the app does locally (chat, model downloads, personas, document search)
+//! also works remotely. Requests under /localpilot/ are answered here: sign-in,
+//! conversation copies, and the administrators' account management.
+//!
+//! Traffic is not encrypted: this is meant for a trusted office network or a
+//! VPN, not for the internet.
 use crate::hardware::Specs;
-use crate::store::Person;
+use crate::org;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};
@@ -26,30 +29,8 @@ const LOCAL_OLLAMA: &str = "127.0.0.1:11434";
 /// Bumped on every start/stop; background threads quit when it changes.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static SPECS: Mutex<Option<Specs>> = Mutex::new(None);
-/// The people who may connect, each with their own access code. Changes
-/// apply to the next request: removing someone cuts them off at once.
-static PEOPLE: Mutex<Vec<Person>> = Mutex::new(Vec::new());
 /// Who used this computer's AI lately: (person, their computer, last seen).
 static USERS: Mutex<Vec<(String, String, Instant)>> = Mutex::new(Vec::new());
-
-pub fn set_people(people: Vec<Person>) {
-    // Someone who has been removed no longer shows as active.
-    USERS.lock().unwrap().retain(|(name, _, _)| people.iter().any(|person| person.name == *name));
-    *PEOPLE.lock().unwrap() = people;
-}
-
-/// The person an access code belongs to, if any.
-fn person_for(code: &str) -> Option<String> {
-    let people = PEOPLE.lock().unwrap();
-    // Check every code, so the time taken says nothing about which matched.
-    let mut found = None;
-    for person in people.iter() {
-        if same(code, &person.code) {
-            found = Some(person.name.clone());
-        }
-    }
-    found
-}
 
 /// Who used this computer's AI in the last ten minutes: (person, computer).
 pub fn users() -> Vec<(String, String)> {
@@ -75,12 +56,6 @@ pub fn local_address() -> Option<String> {
     let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("192.0.2.1:9").ok()?;
     Some(socket.local_addr().ok()?.ip().to_string())
-}
-
-/// An access code that is easy to read out and type: 8 characters, no look-alikes.
-pub fn new_key() -> String {
-    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    (0..8).map(|_| ALPHABET[rand::random::<usize>() % ALPHABET.len()] as char).collect()
 }
 
 /// The hardware other PCs are told about, so they recommend models for the
@@ -157,13 +132,51 @@ fn respond(client: &mut TcpStream, status: &str, body: &Value) -> std::io::Resul
     write!(client, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
 }
 
-/// Compare without stopping at the first difference, so timing reveals nothing.
-fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |diff, (x, y)| diff | (x ^ y)) == 0
+/// The value of "name" in "/path?name=value&…".
+fn query_value(target: &str, name: &str) -> Option<String> {
+    let query = target.split_once('?')?.1;
+    query.split('&').filter_map(|pair| pair.split_once('=')).find(|(key, _)| *key == name).map(|(_, value)| value.replace("%20", " "))
 }
 
-/// Handle one connection: identify the person by their access code, then pass the request to
-/// the local Ollama and stream its answer back.
+/// Answer a request addressed to the server itself (not to a model).
+/// Returns the HTTP status and the JSON to send back.
+fn answer(method: &str, target: &str, user: &org::User, body: &Value) -> (&'static str, Value) {
+    let path = target.split('?').next().unwrap_or("");
+    let done = |result: Result<Value, String>| match result {
+        Ok(value) => ("200 OK", value),
+        Err(error) => ("400 Bad Request", json!({ "error": error })),
+    };
+    let to_json = |value: Result<Value, serde_json::Error>| value.map_err(|e| e.to_string());
+    if path.starts_with("/localpilot/admin/") && !user.is_admin() {
+        return ("403 Forbidden", json!({ "error": "Only administrators can do this." }));
+    }
+    match (method, path) {
+        ("GET", "/localpilot/hello") => ("200 OK", json!({ "name": host_name(), "user": user, "specs": SPECS.lock().unwrap().clone() })),
+        // A person's own conversations, copied here as they work.
+        ("POST", "/localpilot/chats") => done(serde_json::from_value(body.clone()).map_err(|_| "That conversation could not be read.".to_string()).and_then(|chat| org::store_chat(user.id, &chat)).map(|_| json!({}))),
+        ("POST", "/localpilot/chats/delete") => done(org::remove_chat(user.id, body["id"].as_str().unwrap_or("")).map(|_| json!({}))),
+        // Administration.
+        ("GET", "/localpilot/admin/users") => done(org::list_users().and_then(|users| to_json(serde_json::to_value(users)))),
+        ("POST", "/localpilot/admin/users") => {
+            let field = |name: &str| body[name].as_str().unwrap_or("");
+            done(org::create_user(field("username"), field("display_name"), field("password"), field("role")).and_then(|created| to_json(serde_json::to_value(created))))
+        }
+        ("POST", "/localpilot/admin/users/update") => done(serde_json::from_value::<org::UserChange>(body.clone()).map_err(|e| e.to_string()).and_then(|change| org::update_user(&change)).map(|_| json!({}))),
+        ("POST", "/localpilot/admin/users/delete") => done(org::delete_user(body["id"].as_i64().unwrap_or(0)).map(|_| json!({}))),
+        ("GET", "/localpilot/admin/chats") => {
+            let id = query_value(target, "user").and_then(|u| u.parse().ok()).unwrap_or(0);
+            done(org::chats_of(id).and_then(|chats| to_json(serde_json::to_value(chats))))
+        }
+        ("GET", "/localpilot/admin/chat") => {
+            let id = query_value(target, "user").and_then(|u| u.parse().ok()).unwrap_or(0);
+            done(org::chat_of(id, &query_value(target, "id").unwrap_or_default()).and_then(|chat| to_json(serde_json::to_value(chat))))
+        }
+        _ => ("404 Not Found", json!({ "error": "Unknown request." })),
+    }
+}
+
+/// Handle one connection: work out who is asking, then either answer the
+/// request here or pass it to the local Ollama and stream its answer back.
 fn serve(mut client: TcpStream) -> std::io::Result<()> {
     client.set_read_timeout(Some(Duration::from_secs(15)))?;
     // Read up to the end of the request's header block.
@@ -184,26 +197,59 @@ fn serve(mut client: TcpStream) -> std::io::Result<()> {
     let request_line = lines.next().unwrap_or("").to_string();
     let headers: Vec<&str> = lines.filter(|l| !l.is_empty()).collect();
     let header = |name: &str| headers.iter().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim()));
+    let mut parts = request_line.split(' ');
+    let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let own_request = target.starts_with("/localpilot/");
 
-    let Some(person) = person_for(header(KEY_HEADER).unwrap_or("")) else {
-        std::thread::sleep(Duration::from_secs(1)); // slows down guessing
-        return respond(&mut client, "401 Unauthorized", &json!({ "error": "The access code is not correct." }));
+    // Requests to the server itself carry a small JSON body; read all of it.
+    let mut body = Value::Null;
+    if own_request {
+        let length: usize = header("content-length").and_then(|l| l.parse().ok()).unwrap_or(0);
+        if length > 8 * 1024 * 1024 {
+            return respond(&mut client, "413 Payload Too Large", &json!({ "error": "That request is too large." }));
+        }
+        while buffer.len() < head_end + length {
+            let n = client.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            buffer.extend_from_slice(&chunk[..n]);
+        }
+        body = serde_json::from_slice(&buffer[head_end..]).unwrap_or(Value::Null);
+    }
+
+    // Signing in is the one request allowed without a session.
+    if (method, target) == ("POST", "/localpilot/login") {
+        return match org::login(body["username"].as_str().unwrap_or(""), body["password"].as_str().unwrap_or("")) {
+            Ok((token, user)) => respond(&mut client, "200 OK", &json!({ "token": token, "user": user, "name": host_name() })),
+            Err(error) => {
+                std::thread::sleep(Duration::from_secs(1)); // slows down guessing
+                respond(&mut client, "401 Unauthorized", &json!({ "error": error }))
+            }
+        };
+    }
+    if (method, target) == ("POST", "/localpilot/logout") {
+        org::logout(header(KEY_HEADER).unwrap_or(""));
+        return respond(&mut client, "200 OK", &json!({}));
+    }
+    let Some(user) = org::authenticate(header(KEY_HEADER).unwrap_or("")) else {
+        return respond(&mut client, "401 Unauthorized", &json!({ "error": "You are no longer signed in to the organisation's server. Sign in again on the Connections page." }));
     };
     {
         let computer: String = header("x-localpilot-user").unwrap_or("").chars().take(60).collect();
         let mut users = USERS.lock().unwrap();
-        match users.iter_mut().find(|(known, _, _)| *known == person) {
-            Some(entry) => *entry = (person.clone(), computer, Instant::now()),
-            None => users.push((person.clone(), computer, Instant::now())),
+        match users.iter_mut().find(|(known, _, _)| *known == user.display_name) {
+            Some(entry) => *entry = (user.display_name.clone(), computer, Instant::now()),
+            None => users.push((user.display_name.clone(), computer, Instant::now())),
         }
     }
-    if request_line.split(' ').nth(1) == Some("/localpilot/hello") {
-        let specs = SPECS.lock().unwrap().clone();
-        return respond(&mut client, "200 OK", &json!({ "name": host_name(), "person": person, "specs": specs }));
+    if own_request {
+        let (status, reply) = answer(method, target, &user, &body);
+        return respond(&mut client, status, &reply);
     }
 
     let Ok(mut upstream) = TcpStream::connect(LOCAL_OLLAMA) else {
-        return respond(&mut client, "503 Service Unavailable", &json!({ "error": "Ollama is not running on the computer that shares its AI." }));
+        return respond(&mut client, "503 Service Unavailable", &json!({ "error": "Ollama is not running on the organisation's server." }));
     };
     // Forward the request as if it came from this computer, one request per connection.
     let mut forwarded = format!("{request_line}\r\nhost: {LOCAL_OLLAMA}\r\nconnection: close\r\n");
@@ -260,22 +306,16 @@ pub fn discover(wait: Duration) -> Vec<Peer> {
     peers
 }
 
-/// Check an address and access code. Returns the computer's name and, when
-/// it has been measured, its hardware.
-pub fn hello(base_url: &str, key: &str) -> Result<(String, Option<Specs>), String> {
-    let response = ureq::get(&format!("{}/localpilot/hello", base_url.trim_end_matches('/')))
-        .set(KEY_HEADER, key.trim())
-        .timeout(Duration::from_secs(6))
-        .call();
+/// Ask the server who we are signed in as and what hardware it has.
+pub fn hello(base_url: &str, token: &str) -> Result<(String, Option<Specs>), String> {
+    let response = ureq::get(&format!("{}/localpilot/hello", base_url.trim_end_matches('/'))).set(KEY_HEADER, token.trim()).timeout(Duration::from_secs(6)).call();
     match response {
         Ok(r) => {
             let data: Value = r.into_json().map_err(|e| e.to_string())?;
-            let specs = serde_json::from_value(data["specs"].clone()).ok();
-            Ok((data["name"].as_str().unwrap_or("Computer").to_string(), specs))
+            Ok((data["name"].as_str().unwrap_or("Server").to_string(), serde_json::from_value(data["specs"].clone()).ok()))
         }
-        Err(ureq::Error::Status(401, _)) => Err("The access code is not correct.".into()),
-        Err(ureq::Error::Status(code, _)) => Err(format!("That computer answered with an error ({code}).")),
-        Err(_) => Err("Could not reach that computer. Check that LocalPilot is open there with sharing turned on, and that both are on the same network.".into()),
+        Err(ureq::Error::Status(_, r)) => Err(r.into_json::<Value>().ok().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or_else(|| "The server refused the request.".into())),
+        Err(_) => Err("Could not reach the organisation's server.".into()),
     }
 }
 
@@ -283,33 +323,28 @@ pub fn hello(base_url: &str, key: &str) -> Result<(String, Option<Specs>), Strin
 mod tests {
     use super::*;
 
-    #[test]
-    fn access_codes_are_readable_and_differ() {
-        let (a, b) = (new_key(), new_key());
-        assert_eq!(a.len(), 8);
-        assert!(a.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));
-        assert!(!a.contains(['O', '0', 'I', '1']));
-        assert_ne!(a, b);
+    fn account(role: &str) -> org::User {
+        org::User { id: 7, username: "marie".into(), display_name: "Marie".into(), role: role.into(), ..Default::default() }
     }
 
     #[test]
-    fn each_person_is_recognised_by_their_own_code_only() {
-        set_people(vec![Person { name: "Marie".into(), code: "AAAA2222".into() }, Person { name: "Karim".into(), code: "BBBB3333".into() }]);
-        assert_eq!(person_for("BBBB3333").as_deref(), Some("Karim"));
-        assert_eq!(person_for("AAAA2222").as_deref(), Some("Marie"));
-        assert_eq!(person_for("CCCC4444"), None);
-        assert_eq!(person_for(""), None);
-        // Removing Marie leaves Karim's access untouched.
-        set_people(vec![Person { name: "Karim".into(), code: "BBBB3333".into() }]);
-        assert_eq!(person_for("AAAA2222"), None);
-        assert_eq!(person_for("BBBB3333").as_deref(), Some("Karim"));
+    fn administration_is_refused_to_ordinary_accounts() {
+        for (method, target) in [("GET", "/localpilot/admin/users"), ("POST", "/localpilot/admin/users/delete"), ("GET", "/localpilot/admin/chat?user=1&id=x")] {
+            let (status, reply) = answer(method, target, &account("user"), &json!({ "id": 1 }));
+            assert_eq!(status, "403 Forbidden", "{target}");
+            assert_eq!(reply["error"], "Only administrators can do this.");
+        }
     }
 
     #[test]
-    fn code_comparison_is_exact() {
-        assert!(same("ABCD2345", "ABCD2345"));
-        assert!(!same("ABCD2345", "ABCD2346"));
-        assert!(!same("ABCD2345", "ABCD234"));
-        assert!(!same("", "ABCD2345"));
+    fn unknown_requests_are_not_passed_on() {
+        assert_eq!(answer("GET", "/localpilot/nothing", &account("admin"), &Value::Null).0, "404 Not Found");
+    }
+
+    #[test]
+    fn values_are_read_from_the_address() {
+        assert_eq!(query_value("/localpilot/admin/chat?user=12&id=abc", "user").as_deref(), Some("12"));
+        assert_eq!(query_value("/localpilot/admin/chat?user=12&id=abc", "id").as_deref(), Some("abc"));
+        assert_eq!(query_value("/localpilot/admin/users", "user"), None);
     }
 }

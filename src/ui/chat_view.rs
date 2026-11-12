@@ -62,6 +62,9 @@ impl App {
                 if self.settings.openproject_enabled {
                     theme::tag(ui, "OpenProject connected", p.good, p.good.gamma_multiply(0.16));
                 }
+                if self.settings.remote() {
+                    ui.label(RichText::new("organisation account").monospace().size(11.5).color(p.faint)).on_hover_text("You are signed in to your organisation's server. Its administrators can read the conversations you have while signed in.");
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let has_messages = self.chat.as_ref().is_some_and(|c| !c.messages.is_empty());
                     if self.calendar.task.running() {

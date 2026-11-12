@@ -18,6 +18,7 @@ mod oauth;
 mod live_tests;
 mod ollama;
 mod openproject;
+mod org;
 mod share;
 mod store;
 mod ui;

@@ -45,13 +45,6 @@ pub fn remove(name: &str) {
     }
 }
 
-/// Someone allowed to use this computer's AI from their own PC.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Default)]
-pub struct Person {
-    pub name: String,
-    pub code: String,
-}
-
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -64,14 +57,15 @@ pub struct Settings {
     pub openproject_url: String,
     pub openproject_token: String,
     pub openproject_enabled: bool,
-    /// Sharing this computer's AI with others on the network.
+    /// True on the organisation's server: this computer serves its AI to the others.
     pub share_enabled: bool,
-    pub share_key: String,
-    /// The people allowed to use this computer's AI, each with their own code.
-    pub share_people: Vec<Person>,
-    /// Set when this PC uses another computer's AI: its name and access code.
+    /// Set when this PC is signed in to an organisation's server: the
+    /// server's name, the session, and the account.
     pub remote_name: String,
     pub remote_key: String,
+    pub account_username: String,
+    pub account_name: String,
+    pub account_role: String,
     /// Whether the assistant may use the Mac's calendars in chat, and the
     /// calendar new events go to (empty: the system's default).
     pub calendar_enabled: bool,
@@ -97,10 +91,11 @@ impl Default for Settings {
             openproject_token: String::new(),
             openproject_enabled: false,
             share_enabled: false,
-            share_key: String::new(),
-            share_people: Vec::new(),
             remote_name: String::new(),
             remote_key: String::new(),
+            account_username: String::new(),
+            account_name: String::new(),
+            account_role: String::new(),
             calendar_enabled: false,
             calendar_name: String::new(),
             calendar_source: String::new(),

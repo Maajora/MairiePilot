@@ -28,6 +28,8 @@ native-tls = "0.2"
 mailparse = "0.18.0"
 lettre = "0.11"
 iana-time-zone = "0.1.65"
+rusqlite = { version = "0.32", features = ["bundled"] }
+argon2 = { version = "0.5", features = ["std"] }
 
 [build-dependencies]
 winresource = "0.1"
