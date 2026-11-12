@@ -27,6 +27,7 @@ imap = "2"
 native-tls = "0.2"
 mailparse = "0.18.0"
 lettre = "0.11"
+iana-time-zone = "0.1.65"
 
 [build-dependencies]
 winresource = "0.1"

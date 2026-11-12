@@ -76,6 +76,12 @@ pub struct Settings {
     /// calendar new events go to (empty: the system's default).
     pub calendar_enabled: bool,
     pub calendar_name: String,
+    /// Which calendar the assistant uses: "mac", "microsoft" or "google".
+    pub calendar_source: String,
+    /// The app's registration with Microsoft and Google, for browser sign-in.
+    pub microsoft_client_id: String,
+    pub google_client_id: String,
+    pub google_client_secret: String,
 }
 
 impl Default for Settings {
@@ -97,6 +103,10 @@ impl Default for Settings {
             remote_key: String::new(),
             calendar_enabled: false,
             calendar_name: String::new(),
+            calendar_source: String::new(),
+            microsoft_client_id: String::new(),
+            google_client_id: String::new(),
+            google_client_secret: String::new(),
         }
     }
 }

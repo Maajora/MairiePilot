@@ -2,7 +2,7 @@
 //!   1. look up relevant passages in the document folders,
 //!   2. let the model call OpenProject tools if that connection is on,
 //!   3. stream the answer to the window.
-use crate::{knowledge, mac_calendar, ollama, openproject, store};
+use crate::{calendar_tools, knowledge, ollama, openproject, store};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -245,8 +245,8 @@ fn answer(chat: &Chat, reply: &mut Message, live: &Arc<Mutex<Live>>, cancel: &Ar
     if openproject::ready() {
         tools.extend(openproject::tool_definitions().as_array().cloned().unwrap_or_default());
     }
-    if mac_calendar::ready() {
-        tools.extend(mac_calendar::tool_definitions().as_array().cloned().unwrap_or_default());
+    if calendar_tools::ready() {
+        tools.extend(calendar_tools::tool_definitions().as_array().cloned().unwrap_or_default());
     }
     let use_tools = !tools.is_empty() && can("tools");
     if !tools.is_empty() && !can("tools") {
@@ -295,7 +295,7 @@ fn answer(chat: &Chat, reply: &mut Message, live: &Arc<Mutex<Live>>, cancel: &Ar
             let args = call["function"]["arguments"].clone();
 
             let calendar_tool = name.starts_with("calendar_");
-            let approved = if openproject::needs_approval(&name) || mac_calendar::needs_approval(&name) {
+            let approved = if openproject::needs_approval(&name) || calendar_tools::needs_approval(&name) {
                 let (reply_to, decision) = mpsc::channel();
                 live.lock().unwrap().approval = Some(Approval { name: name.clone(), args: args.clone(), reply: reply_to });
                 wake();
@@ -307,7 +307,7 @@ fn answer(chat: &Chat, reply: &mut Message, live: &Arc<Mutex<Live>>, cancel: &Ar
             };
 
             let result = if approved {
-                if calendar_tool { mac_calendar::run_tool(&name, &args) } else { openproject::run_tool(&name, &args) }
+                if calendar_tool { calendar_tools::run_tool(&name, &args) } else { openproject::run_tool(&name, &args) }
             } else {
                 Err("The user declined this action. Do not retry it; ask what they would like instead.".to_string())
             };

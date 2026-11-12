@@ -194,6 +194,10 @@ pub struct App {
     /// Access to the Mac's calendars: ("granted" / "denied" / "undetermined", calendars that accept events).
     pub mac_calendar: Option<(String, Vec<String>)>,
     pub mac_calendar_task: Slot<(String, Vec<String>)>,
+    /// A browser sign-in in progress, and what it is for.
+    pub signin: Slot<(crate::oauth::Provider, crate::oauth::Identity)>,
+    pub signin_cancel: Arc<AtomicBool>,
+    pub signin_for_mail: bool,
     pub sharing: SharingUi,
 
     pub confirm: Option<Confirm>,
@@ -257,6 +261,9 @@ impl App {
             calendar: CalendarUi { task: Slot::new(), events: Vec::new(), open: false },
             mac_calendar: None,
             mac_calendar_task: Slot::new(),
+            signin: Slot::new(),
+            signin_cancel: Default::default(),
+            signin_for_mail: false,
             sharing: SharingUi { peers: Vec::new(), searched: false, search: Slot::new(), connect: Slot::new(), chosen: None, address: String::new(), code: String::new(), error: String::new(), new_person: String::new() },
             confirm: None,
             toast: None,
@@ -266,6 +273,11 @@ impl App {
         app.apply_arguments();
         app.scan_hardware(&cc.egui_ctx);
         app.check_calendar_access(&cc.egui_ctx, false);
+        // Calendar access granted before there was a choice of calendars meant the Mac's.
+        if app.settings.calendar_source.is_empty() && app.settings.calendar_enabled && crate::mac_calendar::available() {
+            app.settings.calendar_source = "mac".into();
+            app.save_settings();
+        }
         if app.settings.share_enabled && !app.settings.remote() {
             // An access code from before per-person accounts becomes a person.
             if app.settings.share_people.is_empty() && !app.settings.share_key.is_empty() {
@@ -341,6 +353,45 @@ impl App {
             let calendars = if access == "granted" { crate::mac_calendar::writable_calendars().unwrap_or_default() } else { Vec::new() };
             Ok((access, calendars))
         });
+    }
+
+    /// Open the browser for a Microsoft or Google sign-in.
+    pub fn start_sign_in(&mut self, ctx: &egui::Context, provider: crate::oauth::Provider, for_mail: bool) {
+        self.signin_for_mail = for_mail;
+        self.signin_cancel.store(false, Ordering::Relaxed);
+        let cancel = self.signin_cancel.clone();
+        self.signin.start(ctx, move || crate::oauth::sign_in(provider, &cancel).map(|who| (provider, who)));
+    }
+
+    /// Buttons to sign in with each provider, or the state of a sign-in in progress.
+    pub fn sign_in_buttons(&mut self, ui: &mut egui::Ui, for_mail: bool) {
+        use crate::oauth::{self, Provider};
+        let p = self.palette;
+        if self.signin.running() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Finish signing in in your browser…");
+                if ui.small_button("Cancel").clicked() {
+                    self.signin_cancel.store(true, Ordering::Relaxed);
+                }
+            });
+            return;
+        }
+        let mut missing = Vec::new();
+        ui.horizontal(|ui| {
+            for provider in [Provider::Microsoft, Provider::Google] {
+                let ready = oauth::client(provider).is_some();
+                if !ready {
+                    missing.push(provider.label());
+                }
+                if ui.add_enabled(ready, egui::Button::new(format!("Sign in with {}", provider.label()))).clicked() {
+                    self.start_sign_in(ui.ctx(), provider, for_mail);
+                }
+            }
+        });
+        if !missing.is_empty() {
+            theme::small(ui, &p, format!("{} sign-in needs a one-time setup first: see Settings → Sign-in setup.", missing.join(" and ")));
+        }
     }
 
     pub fn save_settings(&mut self) {
@@ -441,6 +492,30 @@ impl App {
         if self.runtime_checked_at.elapsed() > Duration::from_secs(if self.runtime.running { 30 } else { 5 }) {
             self.runtime_checked_at = Instant::now();
             self.refresh_runtime(ctx);
+        }
+        if let Some(result) = self.signin.take() {
+            match result {
+                Ok((provider, who)) => {
+                    // One sign-in serves both mail and calendar.
+                    if self.settings.calendar_source.is_empty() {
+                        self.settings.calendar_source = crate::calendar_tools::Source::Cloud(provider).key().into();
+                        self.settings.calendar_enabled = true;
+                        self.save_settings();
+                    }
+                    if self.signin_for_mail {
+                        let account = crate::mail::Account { email: who.email.clone(), name: who.name.clone(), provider: Some(provider), ..Default::default() };
+                        match crate::mail::save_account(&account, "") {
+                            Ok(()) => {
+                                crate::mail::save_inbox(&[]);
+                                self.mail = MailState::new();
+                            }
+                            Err(error) => self.toast(error),
+                        }
+                    }
+                    self.toast(format!("Signed in as {}.", who.email));
+                }
+                Err(error) => self.toast(error),
+            }
         }
         if let Some(Ok(state)) = self.mac_calendar_task.take() {
             self.mac_calendar = Some(state);

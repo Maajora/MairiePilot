@@ -201,64 +201,97 @@ impl App {
         });
     }
 
-    /// Letting the assistant use the calendar directly.
+    /// Which calendar the assistant uses, and whether it may.
     fn calendar_card(&mut self, ui: &mut egui::Ui) {
+        use crate::calendar_tools::{self, Source};
+        use crate::oauth::{self, Provider};
         let p = self.palette;
         theme::card(ui, &p, |ui| {
             ui.horizontal(|ui| {
                 theme::h2(ui, &p, "Calendar");
-                if self.settings.calendar_enabled && mac_calendar::available() {
+                if calendar_tools::ready() {
                     theme::tag(ui, "Connected", p.good, p.good.gamma_multiply(0.16));
                 }
             });
-            if !mac_calendar::available() {
-                theme::muted(ui, &p, if cfg!(target_os = "macos") {
-                    "Direct calendar access works in the installed LocalPilot app (open it from Applications)."
-                } else {
-                    "Direct calendar access is available on Mac for now. On this computer, “Add to calendar” in chat creates a file that Outlook and Google Calendar import."
-                });
-                return;
+            theme::muted(ui, &p, "Let the assistant read your calendar and add, move or delete events — ask “what do I have on Thursday?” or “move my dentist appointment to Friday at 3”. Before each change it shows you exactly what and waits for your approval.");
+            let before = self.settings.clone();
+
+            theme::field_label(ui, &p, "which calendar");
+            if mac_calendar::available() {
+                ui.radio_value(&mut self.settings.calendar_source, Source::Mac.key().to_string(), "This Mac's calendars (every account set up in the Calendar app)");
             }
-            theme::muted(ui, &p, "Let the assistant read your calendar and add, move or delete events — ask “what do I have on Thursday?” or “move my dentist appointment to Friday at 3”. It works with every account set up in this Mac's Calendar app (iCloud, Google, Exchange). Before each change it shows you exactly what and waits for your approval.");
-            match self.mac_calendar.clone() {
-                None => {
-                    ui.spinner();
-                }
-                Some((access, calendars)) if access == "granted" => {
-                    let before = self.settings.clone();
-                    ui.checkbox(&mut self.settings.calendar_enabled, "Let the assistant use my calendar in chat");
+            let mut sign_out = None;
+            for provider in [Provider::Microsoft, Provider::Google] {
+                if let Some(who) = oauth::identity(provider) {
                     ui.horizontal(|ui| {
-                        theme::small(ui, &p, "New events go to");
-                        let shown = if self.settings.calendar_name.is_empty() { "The Mac's default calendar".to_string() } else { self.settings.calendar_name.clone() };
-                        egui::ComboBox::from_id_salt("calendar_choice").selected_text(shown).show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.settings.calendar_name, String::new(), "The Mac's default calendar");
-                            for name in &calendars {
-                                ui.selectable_value(&mut self.settings.calendar_name, name.clone(), name);
-                            }
-                        });
+                        let name = if provider == Provider::Microsoft { "Outlook calendar" } else { "Google Calendar" };
+                        ui.radio_value(&mut self.settings.calendar_source, Source::Cloud(provider).key().to_string(), format!("{name} — {}", who.email));
+                        if ui.small_button("Sign out").clicked() {
+                            sign_out = Some(provider);
+                        }
                     });
-                    if self.settings != before {
-                        self.save_settings();
-                    }
-                    theme::small(ui, &p, "Needs a model that supports tools (the recommended ones do). To use a Google calendar, add your Google account in the Calendar app (Calendar → Add Account).");
                 }
-                Some((access, _)) if access == "undetermined" => {
-                    if self.mac_calendar_task.running() {
+            }
+            if let Some(provider) = sign_out {
+                oauth::sign_out(provider);
+                if self.settings.calendar_source == Source::Cloud(provider).key() {
+                    self.settings.calendar_source.clear();
+                }
+                // The mailbox reached through this sign-in goes with it.
+                if self.mail.account.provider == Some(provider) {
+                    crate::mail::forget_account();
+                    self.mail = crate::ui::mail_view::MailState::new();
+                }
+            }
+            if oauth::identity(Provider::Microsoft).is_none() || oauth::identity(Provider::Google).is_none() {
+                theme::small(ui, &p, "Use an Outlook or Google calendar:");
+                self.sign_in_buttons(ui, false);
+            }
+
+            // The Mac's calendars need the system's permission first.
+            if self.settings.calendar_source == Source::Mac.key() && mac_calendar::available() {
+                match self.mac_calendar.clone() {
+                    None => {
                         ui.spinner();
-                    } else if theme::primary(ui, &p, "Allow access to my calendars", true).clicked() {
-                        self.settings.calendar_enabled = true;
-                        self.save_settings();
-                        self.check_calendar_access(ui.ctx(), true);
                     }
-                    theme::small(ui, &p, "Your Mac will ask you to confirm.");
-                }
-                Some(_) => {
-                    ui.label(RichText::new("This Mac has refused LocalPilot access to calendars.").color(p.bad));
-                    theme::small(ui, &p, "To allow it: System Settings → Privacy & Security → Calendars → turn on LocalPilot (full access), then come back here.");
-                    if ui.button("Check again").clicked() {
-                        self.check_calendar_access(ui.ctx(), false);
+                    Some((access, calendars)) if access == "granted" => {
+                        ui.horizontal(|ui| {
+                            theme::small(ui, &p, "New events go to");
+                            let shown = if self.settings.calendar_name.is_empty() { "The Mac's default calendar".to_string() } else { self.settings.calendar_name.clone() };
+                            egui::ComboBox::from_id_salt("calendar_choice").selected_text(shown).show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.settings.calendar_name, String::new(), "The Mac's default calendar");
+                                for name in &calendars {
+                                    ui.selectable_value(&mut self.settings.calendar_name, name.clone(), name);
+                                }
+                            });
+                        });
+                    }
+                    Some((access, _)) if access == "undetermined" => {
+                        if self.mac_calendar_task.running() {
+                            ui.spinner();
+                        } else if theme::primary(ui, &p, "Allow access to my calendars", true).clicked() {
+                            self.settings.calendar_enabled = true;
+                            self.check_calendar_access(ui.ctx(), true);
+                        }
+                        theme::small(ui, &p, "Your Mac will ask you to confirm.");
+                    }
+                    Some(_) => {
+                        ui.label(RichText::new("This Mac has refused LocalPilot access to calendars.").color(p.bad));
+                        theme::small(ui, &p, "To allow it: System Settings → Privacy & Security → Calendars → turn on LocalPilot (full access), then come back here.");
+                        if ui.button("Check again").clicked() {
+                            self.check_calendar_access(ui.ctx(), false);
+                        }
                     }
                 }
+            }
+
+            if calendar_tools::source().is_some() {
+                ui.add_space(4.0);
+                ui.checkbox(&mut self.settings.calendar_enabled, "Let the assistant use my calendar in chat");
+                theme::small(ui, &p, "Needs a model that supports tools (the recommended ones do).");
+            }
+            if self.settings != before {
+                self.save_settings();
             }
         });
     }
@@ -478,6 +511,42 @@ impl App {
             });
             if self.settings != before {
                 self.save_settings(); // settings are saved as you change them
+            }
+
+            let before = self.settings.clone();
+            theme::card(ui, &p, |ui| {
+                theme::h2(ui, &p, "Sign-in setup");
+                theme::muted(ui, &p, "“Sign in with Microsoft” and “Sign in with Google” need LocalPilot to be registered once with each of them — by you or your IT department, free of charge. The identifiers below are not passwords.");
+                theme::field_label(ui, &p, "Microsoft application (client) id");
+                ui.add(egui::TextEdit::singleline(&mut self.settings.microsoft_client_id).hint_text("00000000-0000-0000-0000-000000000000").desired_width(f32::INFINITY));
+                egui::CollapsingHeader::new(RichText::new("How to get it").size(13.0).color(p.muted)).id_salt("ms_steps").show(ui, |ui| {
+                    for step in [
+                        "1. Open entra.microsoft.com → Applications → App registrations → New registration.",
+                        "2. Name: LocalPilot. Supported account types: “Accounts in any organizational directory and personal Microsoft accounts”.",
+                        "3. Redirect URI: choose “Public client/native (mobile & desktop)” and enter  http://localhost",
+                        "4. Register, then copy the “Application (client) ID” shown on the overview page into the field above.",
+                        "5. Under API permissions, add Microsoft Graph → Delegated: Mail.Read, Mail.Send, Calendars.ReadWrite, offline_access, User.Read.",
+                    ] {
+                        theme::small(ui, &p, step);
+                    }
+                });
+                theme::field_label(ui, &p, "Google client id");
+                ui.add(egui::TextEdit::singleline(&mut self.settings.google_client_id).hint_text("….apps.googleusercontent.com").desired_width(f32::INFINITY));
+                theme::field_label(ui, &p, "Google client secret");
+                ui.add(egui::TextEdit::singleline(&mut self.settings.google_client_secret).password(true).desired_width(f32::INFINITY));
+                egui::CollapsingHeader::new(RichText::new("How to get them").size(13.0).color(p.muted)).id_salt("google_steps").show(ui, |ui| {
+                    for step in [
+                        "1. Open console.cloud.google.com, create a project, and enable the Gmail API and the Google Calendar API.",
+                        "2. Under “OAuth consent screen”, choose External, fill in the app name, and add the people who will use it as test users.",
+                        "3. Under Credentials → Create credentials → OAuth client ID, choose application type “Desktop app”.",
+                        "4. Copy the client ID and the client secret into the fields above.",
+                    ] {
+                        theme::small(ui, &p, step);
+                    }
+                });
+            });
+            if self.settings != before {
+                self.save_settings();
             }
 
             theme::card(ui, &p, |ui| {

@@ -186,6 +186,15 @@ impl App {
         }
     }
 
+    /// True when events can go straight into the person's calendar.
+    fn calendar_is_direct(&self) -> bool {
+        match crate::calendar_tools::source() {
+            Some(crate::calendar_tools::Source::Mac) => self.mac_calendar.as_ref().is_some_and(|(access, _)| access == "granted"),
+            Some(crate::calendar_tools::Source::Cloud(_)) => true,
+            None => false,
+        }
+    }
+
     fn attach_image(&mut self, path: &Path) {
         if self.attachments.len() >= 4 {
             self.toast("Four pictures per message at most.");
@@ -247,8 +256,12 @@ impl App {
             ui.add_space(8.0);
             // With calendar access (Mac), events go straight in; otherwise
             // they are handed to the calendar app as a file.
-            let direct = crate::mac_calendar::available() && self.mac_calendar.as_ref().is_some_and(|(access, _)| access == "granted");
-            let target = if self.settings.calendar_name.is_empty() { "my calendar".to_string() } else { format!("“{}”", self.settings.calendar_name) };
+            let direct = self.calendar_is_direct();
+            let target = match crate::calendar_tools::source() {
+                Some(crate::calendar_tools::Source::Cloud(provider)) if direct => format!("my {} calendar", provider.label()),
+                Some(crate::calendar_tools::Source::Mac) if direct && !self.settings.calendar_name.is_empty() => format!("“{}”", self.settings.calendar_name),
+                _ => "my calendar".to_string(),
+            };
             ui.horizontal(|ui| {
                 let hint = if direct { "Adds them to your calendar now" } else { "Opens them in this computer's calendar app (Apple Calendar, Outlook…), which asks you to confirm" };
                 if theme::primary(ui, &p, &format!("Add {chosen} to {target}"), valid).on_hover_text(hint).clicked() {
@@ -267,13 +280,13 @@ impl App {
         });
         if let Some(open_app) = export {
             let events: Vec<calendar::Event> = self.calendar.events.iter().filter(|(include, _)| *include).map(|(_, e)| e.clone()).collect();
-            let direct = crate::mac_calendar::available() && self.mac_calendar.as_ref().is_some_and(|(access, _)| access == "granted");
+            let direct = self.calendar_is_direct();
             let outcome: Result<String, String> = if open_app && direct {
                 // Stop at the first failure and say how far it got.
                 let mut added = 0;
                 let mut failure = None;
                 for event in &events {
-                    match crate::mac_calendar::create(event) {
+                    match crate::calendar_tools::create(event) {
                         Ok(_) => added += 1,
                         Err(error) => {
                             failure = Some(error);

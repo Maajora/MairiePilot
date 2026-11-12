@@ -227,7 +227,7 @@ impl App {
                         if theme::primary(ui, &p, "Send", !self.mail.draft.trim().is_empty()).clicked() {
                             let (account, message, body) = (self.mail.account.clone(), current.clone(), self.mail.draft.clone());
                             self.mail.send_task.start(ui.ctx(), move || {
-                                mail::send_reply(&account, &mail::password(&account)?, &message, &body)?;
+                                mail::send(&account, &message, &body)?;
                                 Ok(message.uid)
                             });
                         }
@@ -258,7 +258,7 @@ impl App {
     fn check_mail(&mut self, ctx: &egui::Context) {
         self.mail.last_check = Some(Instant::now());
         let account = self.mail.account.clone();
-        self.mail.check.start(ctx, move || mail::fetch_recent(&account, &mail::password(&account)?, INBOX_SIZE));
+        self.mail.check.start(ctx, move || mail::fetch(&account, INBOX_SIZE));
     }
 
     /// Have the model read messages that have no summary yet, newest first.
@@ -353,6 +353,13 @@ impl App {
             theme::title(ui, &p, "Connect your mailbox", "The assistant summarises what arrives and writes replies from a few words. You read every reply before it goes out.");
 
             theme::card(ui, &p, |ui| {
+                theme::h2(ui, &p, "Sign in");
+                theme::muted(ui, &p, "For Outlook, Microsoft 365 and Gmail: sign in in your browser. LocalPilot never sees your password, and the same sign-in gives the assistant your calendar.");
+                self.sign_in_buttons(ui, true);
+            });
+
+            theme::card(ui, &p, |ui| {
+                theme::h2(ui, &p, "Or use an address and password");
                 let form = &mut self.mail.form;
                 theme::field_label(ui, &p, "email address");
                 let before = form.email.clone();
@@ -363,9 +370,9 @@ impl App {
                     (form.imap_host, form.imap_port, form.smtp_host, form.smtp_port) = (guess.imap_host, guess.imap_port, guess.smtp_host, guess.smtp_port);
                 }
                 theme::field_label(ui, &p, "password");
-                let saved = self.mail.account.configured() && self.mail.account.email == form.email;
+                let saved = self.mail.account.configured() && self.mail.account.provider.is_none() && self.mail.account.email == form.email;
                 ui.add(egui::TextEdit::singleline(&mut self.mail.password).password(true).hint_text(if saved { "Saved — leave empty to keep it" } else { "Mailbox password, or an app password" }).desired_width(f32::INFINITY));
-                theme::small(ui, &p, "Gmail, iCloud and Yahoo require an “app password” (created in the account's security settings) instead of your normal password. Microsoft 365 and Outlook.com accounts are not supported yet. The password is kept in this computer's keychain.");
+                theme::small(ui, &p, "Gmail, iCloud and Yahoo require an “app password” (created in the account's security settings) instead of your normal password. For Microsoft 365 and Outlook.com, use “Sign in with Microsoft” above. The password is kept in this computer's keychain.");
                 theme::field_label(ui, &p, "your name, as recipients should see it");
                 ui.add(egui::TextEdit::singleline(&mut form.name).hint_text("First name Last name").desired_width(f32::INFINITY));
 
@@ -394,7 +401,8 @@ impl App {
                         ui.spinner();
                         ui.label("Connecting…");
                     } else if theme::primary(ui, &p, "Connect", self.mail.form.configured() && (saved || !self.mail.password.is_empty())).clicked() {
-                        let (account, typed) = (self.mail.form.clone(), self.mail.password.clone());
+                        let (mut account, typed) = (self.mail.form.clone(), self.mail.password.clone());
+                        account.provider = None;
                         self.mail.test.start(ui.ctx(), move || {
                             let password = if typed.is_empty() { mail::password(&account)? } else { typed.clone() };
                             mail::test(&account, &password)?;

@@ -4,13 +4,16 @@
 
 mod app;
 mod calendar;
+mod calendar_tools;
 mod catalog;
 mod chat;
+mod cloud;
 mod finetune;
 mod hardware;
 mod knowledge;
 mod mac_calendar;
 mod mail;
+mod oauth;
 #[cfg(test)]
 mod live_tests;
 mod ollama;

@@ -2323,6 +2323,7 @@ dependencies = [
  "dirs",
  "eframe",
  "egui_commonmark",
+ "iana-time-zone",
  "image",
  "imap",
  "keyring",
