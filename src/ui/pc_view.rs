@@ -211,6 +211,7 @@ impl App {
                 theme::small(ui, &p, choice.quant.as_str());
             });
             ui.label(&choice.why);
+            theme::skills(ui, &p, &choice.skills);
             ui.horizontal_wrapped(|ui| {
                 let params = match choice.active_b {
                     Some(active) => tr!("{}B parameters ({}B active)", choice.params_b, active),
@@ -277,8 +278,8 @@ impl App {
     fn installed_table(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let p = self.palette;
         let speeds = self.speeds.lock().unwrap();
-        egui::Grid::new("installed").num_columns(5).spacing([22.0, 10.0]).show(ui, |ui| {
-            for heading in [t("Model"), t("Size"), t("At the same time"), t("Measured speed"), ""] {
+        egui::Grid::new("installed").num_columns(6).spacing([22.0, 10.0]).show(ui, |ui| {
+            for heading in [t("Model"), t("What it can do"), t("Size"), t("At the same time"), t("Measured speed"), ""] {
                 theme::small(ui, &p, heading);
             }
             ui.end_row();
@@ -289,6 +290,14 @@ impl App {
                         theme::tag(ui, "default", p.accent, p.accent_soft);
                     }
                 });
+                if model.is_helper() {
+                    theme::small(ui, &p, "—");
+                } else {
+                    ui.vertical(|ui| {
+                        ui.set_max_width(250.0);
+                        theme::skills(ui, &p, &crate::skills::of_installed(&model.name, &model.capabilities));
+                    });
+                }
                 ui.label(format!("{} GB", model.size_gb));
                 // How many conversations this model can hold at once here.
                 match (&self.profile, model.is_helper()) {

@@ -96,6 +96,17 @@ impl App {
             });
         });
 
+        // ---- what the chosen model can do
+        if let Some(model) = self.runtime.models.iter().find(|m| m.name == self.settings.default_model) {
+            let skills = crate::skills::of_installed(&model.name, &model.capabilities);
+            egui::TopBottomPanel::top("chat_skills").frame(egui::Frame::none().fill(p.paper).inner_margin(Margin { left: 20.0, right: 20.0, top: 0.0, bottom: 8.0 })).show_separator_line(false).show_inside(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    theme::small(ui, &p, t("This model:"));
+                    theme::skills(ui, &p, &skills);
+                });
+            });
+        }
+
         // ---- composer
         let mut send_now = false;
         egui::TopBottomPanel::bottom("composer").frame(egui::Frame::none().fill(p.paper).inner_margin(Margin { left: 20.0, right: 20.0, top: 8.0, bottom: 16.0 })).show_separator_line(false).show_inside(ui, |ui| {

@@ -315,3 +315,15 @@ fn several_people_can_chat_through_the_server_at_once() {
     }
     assert!(users.iter().any(|(person, _)| person == "Marie Curie"), "the server did not see Marie: {users:?}");
 }
+
+/// Rebuild the catalog that ships inside the app from Hugging Face:
+///   cargo test -- --ignored refresh_the_built_in_catalog
+#[test]
+#[ignore]
+fn refresh_the_built_in_catalog() {
+    let catalog = crate::catalog::refresh(|repo| println!("reading {repo}")).unwrap();
+    assert!(catalog.models.len() > 20, "only {} models found", catalog.models.len());
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/catalog-snapshot.json");
+    std::fs::write(path, serde_json::to_string_pretty(&catalog).unwrap()).unwrap();
+    println!("{} models, {} can see pictures", catalog.models.len(), catalog.models.iter().filter(|m| m.vision).count());
+}

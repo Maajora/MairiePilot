@@ -222,3 +222,19 @@ pub fn page(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
         egui::Frame::none().inner_margin(Margin { left: side, right: side, top: 30.0, bottom: 48.0 }).show(ui, add);
     });
 }
+
+/// What a model can do, as a row of labels; hovering one explains it.
+pub fn skills(ui: &mut egui::Ui, p: &Palette, skills: &[crate::skills::Skill]) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for skill in skills {
+            egui::Frame::none()
+                .stroke(Stroke::new(1.0_f32, p.line))
+                .rounding(99.0)
+                .inner_margin(Margin::symmetric(9.0, 2.0))
+                .show(ui, |ui| ui.label(RichText::new(t_dyn(skill.label())).size(12.5).color(p.ink)))
+                .response
+                .on_hover_text(t_dyn(skill.explanation()));
+        }
+    });
+}

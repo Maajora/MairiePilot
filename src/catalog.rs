@@ -90,6 +90,9 @@ pub struct Model {
     pub downloads: u64,
     pub created_at: String,
     pub tools: bool,
+    /// True when the model can look at pictures.
+    #[serde(default)]
+    pub vision: bool,
     pub coder: bool,
     pub curated: bool,
     pub files: Vec<ModelFile>,
@@ -144,6 +147,7 @@ pub struct Choice {
     pub created_at: String,
     pub downloads: u64,
     pub curated: bool,
+    pub skills: Vec<crate::skills::Skill>,
     pub why: String,
 }
 
@@ -227,6 +231,7 @@ pub fn recommend(profile: &Profile, catalog: &Catalog, focus: Focus) -> Recommen
                 created_at: model.created_at.clone(),
                 downloads: model.downloads,
                 curated: model.curated,
+                skills: crate::skills::of_catalog(model.vision, model.tools, model.coder),
                 why: String::new(),
             });
         }
@@ -379,6 +384,8 @@ fn to_model(info: &Value, curated: bool) -> Option<Model> {
         downloads: info["downloads"].as_u64().unwrap_or(0),
         created_at: info["createdAt"].as_str().unwrap_or("").chars().take(10).collect(),
         tools: template.contains("tools"),
+        // A picture-reading model is published with a "projector" file next to its weights.
+        vision: matches!(info["pipeline_tag"].as_str(), Some("image-text-to-text") | Some("any-to-any")) && info["siblings"].as_array().is_some_and(|files| files.iter().any(|f| f["rfilename"].as_str().is_some_and(|n| n.contains("mmproj")))),
         curated,
         files,
     })

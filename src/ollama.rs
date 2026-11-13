@@ -111,6 +111,8 @@ pub fn start() -> bool {
 pub struct Installed {
     pub name: String,
     pub size_gb: f64,
+    /// What the runtime says the model can do ("vision", "tools", "thinking"…).
+    pub capabilities: Vec<String>,
 }
 
 impl Installed {
@@ -128,7 +130,7 @@ pub fn list() -> Result<Vec<Installed>, String> {
             models
                 .iter()
                 .filter_map(|m| {
-                    Some(Installed { name: m["name"].as_str()?.to_string(), size_gb: (m["size"].as_f64().unwrap_or(0.0) / 1e8).round() / 10.0 })
+                    Some(Installed { name: m["name"].as_str()?.to_string(), size_gb: (m["size"].as_f64().unwrap_or(0.0) / 1e8).round() / 10.0, capabilities: Vec::new() })
                 })
                 .collect()
         })

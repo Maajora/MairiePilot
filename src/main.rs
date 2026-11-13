@@ -22,6 +22,7 @@ mod ollama;
 mod openproject;
 mod org;
 mod share;
+mod skills;
 mod store;
 mod ui;
 

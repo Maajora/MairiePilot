@@ -344,7 +344,10 @@ impl App {
     pub fn refresh_runtime(&self, ctx: &egui::Context) {
         self.runtime_task.start(ctx, || {
             let status = ollama::status();
-            let models = if status.running { ollama::list().unwrap_or_default() } else { Vec::new() };
+            let mut models = if status.running { ollama::list().unwrap_or_default() } else { Vec::new() };
+            for model in models.iter_mut().filter(|m| !m.is_helper()) {
+                model.capabilities = ollama::capabilities(&model.name);
+            }
             Ok(Runtime { checked: true, running: status.running, installed: status.installed, version: status.version, models })
         });
     }
