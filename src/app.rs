@@ -197,6 +197,9 @@ pub struct App {
     pub mail: MailState,
     /// Pictures waiting to be sent with the next message.
     pub attachments: Vec<String>,
+    /// Documents waiting to be sent with the next message, and those still being read.
+    pub documents: Vec<chat::Attachment>,
+    pub incoming_documents: Arc<Mutex<Vec<Result<chat::Attachment, String>>>>,
     pub thumbnails: HashMap<u64, egui::TextureHandle>,
     pub calendar: CalendarUi,
     /// Access to the Mac's calendars: ("granted" / "denied" / "undetermined", calendars that accept events).
@@ -269,6 +272,8 @@ impl App {
             training: None,
             mail: MailState::new(),
             attachments: Vec::new(),
+            documents: Vec::new(),
+            incoming_documents: Default::default(),
             thumbnails: HashMap::new(),
             calendar: CalendarUi { task: Slot::new(), events: Vec::new(), open: false },
             mac_calendar: None,

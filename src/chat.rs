@@ -37,6 +37,19 @@ impl Step {
     }
 }
 
+/// How much of one attached document the model is given.
+const DOCUMENT_LIMIT: usize = 24_000;
+
+/// A document attached to a message: its name and the text read from it.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
+pub struct Attachment {
+    pub name: String,
+    pub text: String,
+    /// True when the document was longer than the model can take in one go.
+    pub truncated: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct Message {
@@ -51,6 +64,8 @@ pub struct Message {
     pub stopped: bool,
     /// Pictures attached to the message, as base64-encoded JPEG.
     pub images: Vec<String>,
+    /// Documents attached to the message.
+    pub files: Vec<Attachment>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -110,6 +125,22 @@ pub fn prepare_image(path: &Path) -> Result<String, String> {
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
+/// Read a document from disk for attaching to a message.
+pub fn prepare_document(path: &Path) -> Result<Attachment, String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+    if !knowledge::supported(path) {
+        return Err(format!("{name} is not a kind of file this app can read. It reads text, PDF, Word, Excel, PowerPoint and OpenDocument files, and pictures."));
+    }
+    let text = knowledge::extract_text(path).map_err(|e| format!("{name} could not be read: {e}"))?;
+    let clean: String = text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n");
+    let clean = clean.trim();
+    if clean.is_empty() {
+        return Err(format!("{name} has no readable text (a scanned document?)."));
+    }
+    let truncated = clean.chars().count() > DOCUMENT_LIMIT;
+    Ok(Attachment { name, text: clean.chars().take(DOCUMENT_LIMIT).collect(), truncated })
+}
+
 pub fn new_chat(first_message: &str, model: &str) -> Chat {
     let title: String = first_message.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
     Chat { id: format!("{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff), title, model: model.to_string(), ..Default::default() }
@@ -158,16 +189,31 @@ fn with_context(text: &str, hits: &[knowledge::Hit]) -> String {
     format!("{}\n\n{text}", lines.join("\n"))
 }
 
+/// A message as the model reads it: its attached documents, then its text.
+fn with_documents(message: &Message) -> String {
+    if message.files.is_empty() {
+        return message.content.clone();
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for file in &message.files {
+        let note = if file.truncated { " (only the beginning: the document is longer)" } else { "" };
+        parts.push(format!("[Attached document: {}{note}]\n{}\n[End of {}]", file.name, file.text, file.name));
+    }
+    parts.push(message.content.clone());
+    parts.join("\n\n")
+}
+
 /// The most recent messages that fit the model's context window.
 fn recent_history(messages: &[Message], context_length: u32) -> Vec<Value> {
     let mut budget = context_length as i64 * 5 / 2; // characters; roughly 60% of the window
     let mut kept = Vec::new();
     for message in messages.iter().rev() {
-        budget -= message.content.chars().count() as i64;
+        let content = with_documents(message);
+        budget -= content.chars().count() as i64;
         if budget < 0 && !kept.is_empty() {
             break;
         }
-        let mut entry = json!({ "role": message.role, "content": message.content });
+        let mut entry = json!({ "role": message.role, "content": content });
         if !message.images.is_empty() {
             entry["images"] = json!(message.images);
         }
@@ -229,7 +275,9 @@ fn answer(chat: &Chat, reply: &mut Message, live: &Arc<Mutex<Live>>, cancel: &Ar
 
     let mut history = recent_history(&chat.messages, settings.context_length);
     if let Some(last) = history.last_mut() {
-        last["content"] = json!(with_context(&text, &hits));
+        // Keep the attached documents in front of the question.
+        let asked = chat.messages.last().map(with_documents).unwrap_or(text.clone());
+        last["content"] = json!(with_context(&asked, &hits));
     }
 
     let capabilities = ollama::capabilities(&chat.model);
@@ -373,6 +421,34 @@ mod tests {
         assert!(prompt.contains("lease.pdf"));
         assert!(prompt.contains("Rent is due on the 1st."));
         assert!(prompt.ends_with("When is rent due?"));
+    }
+
+    #[test]
+    fn attached_documents_are_placed_before_the_question() {
+        let mut message = message("user", "What is the total?");
+        message.files.push(Attachment { name: "budget.xlsx".into(), text: "Rent\t2350".into(), truncated: true });
+        let history = recent_history(&[message], 8192);
+        let content = history[0]["content"].as_str().unwrap();
+        assert!(content.starts_with("[Attached document: budget.xlsx (only the beginning: the document is longer)]\nRent\t2350\n[End of budget.xlsx]"));
+        assert!(content.ends_with("What is the total?"));
+    }
+
+    #[test]
+    fn documents_are_read_cut_to_size_and_odd_files_refused() {
+        let dir = std::env::temp_dir().join(format!("localpilot-doc-test-{}", rand::random::<u32>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), "Meeting on Friday.   \nBring the contract.\n").unwrap();
+        std::fs::write(dir.join("long.md"), "word ".repeat(10_000)).unwrap();
+        std::fs::write(dir.join("empty.txt"), "  \n").unwrap();
+        std::fs::write(dir.join("song.mp3"), "not text").unwrap();
+
+        let notes = prepare_document(&dir.join("notes.txt")).unwrap();
+        assert_eq!((notes.name.as_str(), notes.text.as_str(), notes.truncated), ("notes.txt", "Meeting on Friday.\nBring the contract.", false));
+        let long = prepare_document(&dir.join("long.md")).unwrap();
+        assert!(long.truncated && long.text.chars().count() == DOCUMENT_LIMIT);
+        assert!(prepare_document(&dir.join("empty.txt")).unwrap_err().contains("no readable text"));
+        assert!(prepare_document(&dir.join("song.mp3")).unwrap_err().contains("not a kind of file"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

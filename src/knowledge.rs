@@ -11,7 +11,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, LazyLock, Mutex};
 
-const TEXT_EXT: &[&str] = &["txt", "md", "markdown", "csv", "tsv", "json", "log", "rst", "yml", "yaml", "xml", "ini", "tex"];
+const TEXT_EXT: &[&str] = &["txt", "md", "markdown", "csv", "tsv", "json", "log", "rst", "yml", "yaml", "xml", "ini", "tex", "rtf"];
+/// Spreadsheets, read sheet by sheet.
+const SHEET_EXT: &[&str] = &["xlsx", "xlsm", "xls", "ods"];
+/// Office files that are zip archives of XML: (extension, files inside holding the text, paragraph end tag).
+const ZIPPED: &[(&str, &str, &str)] = &[("docx", "word/document.xml", "</w:p>"), ("pptx", "ppt/slides/slide", "</a:p>"), ("odt", "content.xml", "</text:p>"), ("odp", "content.xml", "</text:p>")];
 const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_FILES: usize = 20_000;
 const CHUNK_CHARS: usize = 1400;
@@ -98,9 +102,10 @@ fn extension(path: &Path) -> String {
     path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
-fn supported(path: &Path) -> bool {
+/// True for the kinds of file the app can read text from.
+pub fn supported(path: &Path) -> bool {
     let ext = extension(path);
-    TEXT_EXT.contains(&ext.as_str()) || matches!(ext.as_str(), "pdf" | "docx" | "html" | "htm")
+    TEXT_EXT.contains(&ext.as_str()) || SHEET_EXT.contains(&ext.as_str()) || ZIPPED.iter().any(|z| z.0 == ext) || matches!(ext.as_str(), "pdf" | "html" | "htm")
 }
 
 pub fn strip_tags(markup: &str) -> String {
@@ -120,7 +125,8 @@ pub fn strip_tags(markup: &str) -> String {
     out.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&nbsp;", " ")
 }
 
-fn extract_text(path: &Path) -> Result<String, String> {
+/// The readable text of a document, whatever its format.
+pub fn extract_text(path: &Path) -> Result<String, String> {
     match extension(path).as_str() {
         "pdf" => {
             // The PDF library can panic on malformed files; contain that.
@@ -129,13 +135,41 @@ fn extract_text(path: &Path) -> Result<String, String> {
                 .map_err(|_| "unreadable PDF".to_string())?
                 .map_err(|e| e.to_string())
         }
-        "docx" => {
-            // A .docx is a zip archive; the text lives in word/document.xml.
+        ext if ZIPPED.iter().any(|z| z.0 == ext) => {
+            // Word, PowerPoint and OpenDocument files are zip archives; the text is in XML inside.
+            let (_, inside, paragraph_end) = ZIPPED.iter().find(|z| z.0 == ext).unwrap();
             let file = fs::File::open(path).map_err(|e| e.to_string())?;
             let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-            let mut xml = String::new();
-            archive.by_name("word/document.xml").map_err(|e| e.to_string())?.read_to_string(&mut xml).map_err(|e| e.to_string())?;
-            Ok(strip_tags(&xml.replace("</w:p>", "\n").replace("<w:tab/>", "\t").replace("<w:br/>", "\n")))
+            let mut names: Vec<String> = archive.file_names().filter(|n| n.starts_with(inside) && n.ends_with(".xml")).map(String::from).collect();
+            // Slides in their order: slide2 before slide10.
+            names.sort_by_key(|n| (n.len(), n.clone()));
+            let mut text = String::new();
+            for name in names {
+                let mut xml = String::new();
+                archive.by_name(&name).map_err(|e| e.to_string())?.read_to_string(&mut xml).map_err(|e| e.to_string())?;
+                text.push_str(&strip_tags(&xml.replace(paragraph_end, "\n").replace("<w:tab/>", "\t").replace("<w:br/>", "\n")));
+                text.push('\n');
+            }
+            Ok(text)
+        }
+        ext if SHEET_EXT.contains(&ext) => {
+            use calamine::Reader;
+            let mut workbook = calamine::open_workbook_auto(path).map_err(|e| e.to_string())?;
+            let mut text = String::new();
+            for sheet in workbook.sheet_names().to_vec() {
+                let Ok(range) = workbook.worksheet_range(&sheet) else { continue };
+                text.push_str(&format!("Sheet: {sheet}\n"));
+                for row in range.rows() {
+                    let cells: Vec<String> = row.iter().map(|cell| cell.to_string()).collect();
+                    // Skip rows with nothing in them.
+                    if cells.iter().any(|c| !c.trim().is_empty()) {
+                        text.push_str(cells.join("\t").trim_end());
+                        text.push('\n');
+                    }
+                }
+                text.push('\n');
+            }
+            Ok(text)
         }
         "html" | "htm" => {
             let raw = String::from_utf8_lossy(&fs::read(path).map_err(|e| e.to_string())?).to_string();
@@ -446,6 +480,52 @@ mod tests {
     fn handles_accented_text_without_panicking() {
         let text = "Réunion prévue à l'hôtel — détails à confirmer avec l'équipe. ".repeat(60);
         assert!(!chunk_text(&text).is_empty());
+    }
+
+    /// Write a zip archive (the container of Office files) from (name, content) pairs.
+    fn office_file(path: &Path, parts: &[(&str, &str)]) {
+        use std::io::Write;
+        let mut archive = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        for (name, content) in parts {
+            archive.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            archive.write_all(content.as_bytes()).unwrap();
+        }
+        archive.finish().unwrap();
+    }
+
+    #[test]
+    fn word_powerpoint_and_excel_files_are_read() {
+        let dir = std::env::temp_dir().join(format!("localpilot-office-test-{}", rand::random::<u32>()));
+        fs::create_dir_all(&dir).unwrap();
+
+        office_file(&dir.join("letter.docx"), &[("word/document.xml", "<w:document><w:body><w:p><w:r><w:t>Dear Karim,</w:t></w:r></w:p><w:p><w:r><w:t>Rent &amp; charges are due Friday.</w:t></w:r></w:p></w:body></w:document>")]);
+        let letter = extract_text(&dir.join("letter.docx")).unwrap();
+        assert!(letter.contains("Dear Karim,") && letter.contains("Rent & charges are due Friday."), "{letter}");
+
+        // Slides come out in order, including past slide 9.
+        let slide = |text: &str| format!("<p:sld><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:sld>");
+        office_file(&dir.join("deck.pptx"), &[("ppt/slides/slide10.xml", &slide("Closing remarks")), ("ppt/slides/slide2.xml", &slide("Quarterly results")), ("ppt/slides/_rels/slide2.xml.rels", "<x/>")]);
+        let deck = extract_text(&dir.join("deck.pptx")).unwrap();
+        assert!(deck.find("Quarterly results").unwrap() < deck.find("Closing remarks").unwrap(), "{deck}");
+
+        office_file(
+            &dir.join("budget.xlsx"),
+            &[
+                ("[Content_Types].xml", r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#),
+                ("_rels/.rels", r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#),
+                ("xl/workbook.xml", r#"<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Budget" sheetId="1" r:id="rId1"/></sheets></workbook>"#),
+                ("xl/_rels/workbook.xml.rels", r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#),
+                ("xl/worksheets/sheet1.xml", r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Item</t></is></c><c r="B1" t="inlineStr"><is><t>Amount</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Rent</t></is></c><c r="B2"><v>2350</v></c></row></sheetData></worksheet>"#),
+            ],
+        );
+        let budget = extract_text(&dir.join("budget.xlsx")).unwrap();
+        assert!(budget.contains("Sheet: Budget") && budget.contains("Item\tAmount") && budget.contains("Rent\t2350"), "{budget}");
+
+        for name in ["letter.docx", "deck.pptx", "budget.xlsx", "notes.ODT", "data.csv"] {
+            assert!(supported(Path::new(name)), "{name}");
+        }
+        assert!(!supported(Path::new("song.mp3")));
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

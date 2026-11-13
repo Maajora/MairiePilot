@@ -43,7 +43,20 @@ impl App {
         self.finish_answer_if_done();
         for file in ui.ctx().input(|i| i.raw.dropped_files.clone()) {
             if let Some(path) = file.path {
-                self.attach_image(&path);
+                self.attach_file(ui.ctx(), &path);
+            }
+        }
+        // Documents finish reading in the background.
+        let read: Vec<Result<chat::Attachment, String>> = self.incoming_documents.lock().unwrap().drain(..).collect();
+        for document in read {
+            match document {
+                Ok(document) => {
+                    if document.truncated {
+                        self.toast(tr!("{} is long: the assistant will read only the beginning.", document.name));
+                    }
+                    self.documents.push(document);
+                }
+                Err(error) => self.toast(error),
             }
         }
         self.calendar_window(ui.ctx());
@@ -108,11 +121,26 @@ impl App {
                             self.attachments.remove(i);
                         }
                     }
+                    if !self.documents.is_empty() {
+                        let mut remove = None;
+                        ui.horizontal_wrapped(|ui| {
+                            for (i, document) in self.documents.iter().enumerate() {
+                                document_chip(ui, &p, &document.name);
+                                if ui.small_button("×").on_hover_text(t("Remove this document")).clicked() {
+                                    remove = Some(i);
+                                }
+                            }
+                        });
+                        if let Some(i) = remove {
+                            self.documents.remove(i);
+                        }
+                    }
                     ui.horizontal(|ui| {
-                        if ui.small_button("+").on_hover_text(t("Attach a picture (or drop one onto the window)")).clicked() {
-                            if let Some(files) = rfd::FileDialog::new().set_title(t("Choose a picture")).add_filter(t("Pictures"), &["png", "jpg", "jpeg", "webp"]).pick_files() {
+                        if ui.small_button(t("Attach")).on_hover_text(t("Add a picture or a document (PDF, Word, Excel, PowerPoint, text) for the assistant to read. You can also drop files onto the window.")).clicked() {
+                            let kinds = ["png", "jpg", "jpeg", "webp", "pdf", "docx", "xlsx", "xlsm", "xls", "pptx", "odt", "ods", "odp", "txt", "md", "csv", "tsv", "json", "rtf", "html", "htm", "log", "xml", "yml", "yaml"];
+                            if let Some(files) = rfd::FileDialog::new().set_title(t("Choose pictures or documents")).add_filter(t("Pictures and documents"), &kinds).pick_files() {
                                 for file in files {
-                                    self.attach_image(&file);
+                                    self.attach_file(ui.ctx(), &file);
                                 }
                             }
                         }
@@ -124,7 +152,7 @@ impl App {
                         }
                         let generating = self.live.is_some();
                         let button_width = 64.0;
-                        let can_send = !self.input.trim().is_empty() || !self.attachments.is_empty();
+                        let can_send = !self.input.trim().is_empty() || !self.attachments.is_empty() || !self.documents.is_empty();
                         let edit = egui::TextEdit::multiline(&mut self.input)
                             .id(input_id)
                             .hint_text(t("Message your assistant…"))
@@ -198,6 +226,26 @@ impl App {
             Some(crate::calendar_tools::Source::Cloud(_)) => true,
             None => false,
         }
+    }
+
+    /// Attach a picture or a document, whichever the file is.
+    fn attach_file(&mut self, ctx: &egui::Context, path: &Path) {
+        let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+            self.attach_image(path);
+            return;
+        }
+        if self.documents.len() >= 5 {
+            self.toast(t("Five documents per message at most."));
+            return;
+        }
+        // Large PDFs take a moment to read; do it off the interface.
+        let (queue, path, ctx) = (self.incoming_documents.clone(), path.to_path_buf(), ctx.clone());
+        std::thread::spawn(move || {
+            let outcome = chat::prepare_document(&path);
+            queue.lock().unwrap().push(outcome);
+            ctx.request_repaint();
+        });
     }
 
     fn attach_image(&mut self, path: &Path) {
@@ -326,16 +374,16 @@ impl App {
 
     fn send_message(&mut self, ctx: &egui::Context) {
         let mut text = self.input.trim().to_string();
-        if (text.is_empty() && self.attachments.is_empty()) || self.live.is_some() {
+        if (text.is_empty() && self.attachments.is_empty() && self.documents.is_empty()) || self.live.is_some() {
             return;
         }
         if text.is_empty() {
-            text = t("Here is a picture. Tell me what it shows.").to_string();
+            text = if self.documents.is_empty() { t("Here is a picture. Tell me what it shows.") } else { t("Read what I attached and summarise it.") }.to_string();
         }
         let model = self.settings.default_model.clone();
         let mut chat = self.chat.take().unwrap_or_else(|| chat::new_chat(&text, &model));
         chat.model = model;
-        chat.messages.push(Message { role: "user".into(), content: text, images: std::mem::take(&mut self.attachments), ..Default::default() });
+        chat.messages.push(Message { role: "user".into(), content: text, images: std::mem::take(&mut self.attachments), files: std::mem::take(&mut self.documents), ..Default::default() });
         chat::save(&mut chat);
         self.input.clear();
         self.focus_input = true;
@@ -441,6 +489,13 @@ fn show_message(ui: &mut egui::Ui, p: &Palette, markdown: &mut egui_commonmark::
                             ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(texture.id(), size)).fit_to_exact_size(egui::vec2(height * size.x / size.y, height)).rounding(10.0));
                         }
                     }
+                    if !message.files.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            for file in &message.files {
+                                document_chip(ui, p, &file.name);
+                            }
+                        });
+                    }
                     ui.add(egui::Label::new(RichText::new(&message.content).color(p.ink)).wrap());
                 });
             });
@@ -507,4 +562,11 @@ fn thumbnail(ctx: &egui::Context, cache: &mut HashMap<u64, egui::TextureHandle>,
     let texture = ctx.load_texture(format!("picture-{key}"), egui::ColorImage::from_rgba_unmultiplied(size, picture.as_raw()), egui::TextureOptions::LINEAR);
     cache.insert(key, texture.clone());
     Some(texture)
+}
+
+/// A small label naming an attached document.
+fn document_chip(ui: &mut egui::Ui, p: &Palette, name: &str) {
+    egui::Frame::none().fill(p.code).rounding(8.0).inner_margin(Margin::symmetric(9.0, 4.0)).show(ui, |ui| {
+        ui.label(RichText::new(name).monospace().size(12.0).color(p.ink));
+    });
 }

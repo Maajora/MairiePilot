@@ -47,7 +47,7 @@ impl App {
                 if !self.folder_error.is_empty() {
                     ui.label(RichText::new(&self.folder_error).color(p.bad));
                 }
-                theme::small(ui, &p, t("For a NAS, connect the shared folder on this PC first (Windows: map a network drive or use a \\\\server\\share path; macOS: Finder → Go → Connect to Server; Linux: mount the share), then add its path here. Reads PDF, Word (.docx), text, Markdown, CSV and HTML files. Documents never leave this computer."));
+                theme::small(ui, &p, t("For a NAS, connect the shared folder on this PC first (Windows: map a network drive or use a \\\\server\\share path; macOS: Finder → Go → Connect to Server; Linux: mount the share), then add its path here. Reads PDF, Word, Excel, PowerPoint, OpenDocument, text, Markdown, CSV and HTML files. Documents never leave this computer."));
             });
 
             let mut busy = false;

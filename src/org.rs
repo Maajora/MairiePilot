@@ -383,13 +383,19 @@ pub fn sign_in(base_url: &str, username: &str, password: &str) -> Result<(String
     }
 }
 
-/// A conversation without its pictures, which are not copied to the server.
+/// A conversation without its pictures and attached documents, which are
+/// not copied to the server (only their names are).
 fn without_pictures(chat: &Chat) -> Chat {
     let mut copy = chat.clone();
     for message in copy.messages.iter_mut() {
         if !message.images.is_empty() {
             message.content = format!("[{} picture(s) attached]\n{}", message.images.len(), message.content);
             message.images.clear();
+        }
+        if !message.files.is_empty() {
+            let names: Vec<&str> = message.files.iter().map(|f| f.name.as_str()).collect();
+            message.content = format!("[document(s) attached: {}]\n{}", names.join(", "), message.content);
+            message.files.clear();
         }
     }
     copy
