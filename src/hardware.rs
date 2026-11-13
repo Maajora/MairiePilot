@@ -135,11 +135,11 @@ pub fn evaluate(specs: Specs) -> Profile {
     }
 
     let (tier, tier_summary) = match budget {
-        b if b >= 48.0 => ("Powerhouse", "Runs the largest open models that fit on a single machine."),
-        b if b >= 24.0 => ("Workstation", "Runs large 27–35B models comfortably."),
-        b if b >= 12.0 => ("Strong", "Runs 12–27B models well: close to cloud-assistant quality for everyday work."),
-        b if b >= 6.0 => ("Capable", "Runs 8–12B models well: solid for writing, summarising and office tasks."),
-        b if b >= 3.0 => ("Basic", "Runs compact 2–4B models: fine for short tasks and drafting."),
+        b if b >= 48.0 => ("Powerhouse", "Runs the most capable open models. Excellent for demanding work and for serving a whole team."),
+        b if b >= 24.0 => ("Workstation", "Runs large, very capable models. Great for long documents and complex requests."),
+        b if b >= 12.0 => ("Strong", "Runs strong models: close to online assistants for everyday work."),
+        b if b >= 6.0 => ("Capable", "Runs good mid-size models: solid for writing, summarising and office tasks."),
+        b if b >= 3.0 => ("Basic", "Runs compact models: fine for short tasks and drafts."),
         _ => ("Entry", "Runs only very small models; expect simple answers."),
     };
 
@@ -148,6 +148,17 @@ pub fn evaluate(specs: Specs) -> Profile {
     let score = ((15.0 + 15.2 * (budget.max(1.0) / 2.0).log2()) * penalty).round().clamp(1.0, 100.0) as u32;
 
     Profile { specs, accelerator, budget_gb: budget, bandwidth, vram_gb: round1(vram), tier, tier_summary, score, notes }
+}
+
+/// Answer speed in everyday words. A person reads at roughly 5 to 8 tokens
+/// (word pieces) per second.
+pub fn speed_in_words(tokens_per_second: f64) -> &'static str {
+    match tokens_per_second {
+        s if s >= 35.0 => "Very fast",
+        s if s >= 15.0 => "Fast: it writes quicker than you can read",
+        s if s >= 7.0 => "Comfortable: it writes about as fast as you read",
+        _ => "Slow: best for short questions",
+    }
 }
 
 /// How many conversations a model of `size_gb` can hold at the same moment
@@ -343,6 +354,14 @@ mod tests {
         assert_eq!(simultaneous(&laptop, 20.0, 8192), 0); // does not fit
         assert!(simultaneous(&server, 5.2, 8192) > 30);
         assert!(simultaneous(&laptop, 5.2, 32768) < simultaneous(&laptop, 5.2, 8192));
+    }
+
+    #[test]
+    fn speed_is_described_in_words() {
+        assert_eq!(speed_in_words(60.0), "Very fast");
+        assert!(speed_in_words(17.0).starts_with("Fast"));
+        assert!(speed_in_words(9.0).starts_with("Comfortable"));
+        assert!(speed_in_words(3.0).starts_with("Slow"));
     }
 
     #[test]

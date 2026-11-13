@@ -437,7 +437,16 @@ impl App {
         if let Some(persona) = self.personas.iter().find(|p| p.name == bare) {
             return format!("{} ({})", persona.display_name, if persona.trained { t("trained") } else { t("persona") });
         }
-        bare.trim_start_matches("hf.co/").to_string()
+        // "hf.co/unsloth/Qwen3.5-9B-GGUF:UD-Q4_K_XL" is shown as "Qwen3.5-9B".
+        match bare.strip_prefix("hf.co/") {
+            Some(path) => {
+                let repo = path.split('/').nth(1).unwrap_or(path).split(':').next().unwrap_or(path);
+                let lower = repo.to_lowercase();
+                let end = lower.rfind("-gguf").or_else(|| lower.rfind("_gguf")).unwrap_or(repo.len());
+                repo[..end].to_string()
+            }
+            None => bare.to_string(),
+        }
     }
 
     pub fn recompute_recommendation(&mut self) {

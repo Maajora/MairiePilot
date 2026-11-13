@@ -5,7 +5,7 @@
 //! for offline use and can be refreshed from the interface.
 use crate::hardware::{estimate_speed, Accelerator, Profile};
 use crate::store;
-use crate::tr;
+use crate::i18n::t;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -262,15 +262,15 @@ pub fn recommend(profile: &Profile, catalog: &Catalog, focus: Focus) -> Recommen
     let taken: Vec<&str> = recommended.iter().chain(quality.iter()).map(|o| o.repo.as_str()).collect();
     let mut fastest = pick(comfy * 0.5, min_speed * 3, &taken);
 
-    let share = |o: &Choice| ((o.need_gb / budget) * 100.0).round();
+    // Why each one is offered, in plain words (speed is shown separately).
     if let Some(o) = recommended.as_mut() {
-        o.why = tr!("Uses about {}% of the memory available for AI, leaving room for your other apps, at an estimated {} tokens/s.", share(o), o.speed);
+        o.why = t("The best match for this computer. It answers well and leaves room for your other apps.").to_string();
     }
     if let Some(o) = quality.as_mut() {
-        o.why = tr!("The most capable model that fits ({}% of available memory). Slower, at an estimated {} tokens/s; close other heavy apps while using it.", share(o), o.speed);
+        o.why = t("The smartest model this computer can run. It answers more slowly; close other heavy apps while using it.").to_string();
     }
     if let Some(o) = fastest.as_mut() {
-        o.why = tr!("Small and quick (estimated {} tokens/s). Good for short tasks or when the PC is busy.", o.speed);
+        o.why = t("The quickest. Good for short questions, or when the computer is busy with other things.").to_string();
     }
 
     let mut shown: HashSet<String> = [&recommended, &quality, &fastest].iter().filter_map(|o| o.as_ref().map(|c| c.repo.clone())).collect();

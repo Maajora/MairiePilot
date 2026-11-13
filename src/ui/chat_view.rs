@@ -535,7 +535,7 @@ fn show_message(ui: &mut egui::Ui, p: &Palette, markdown: &mut egui_commonmark::
         return;
     }
 
-    let has_meta = !message.sources.is_empty() || message.speed.is_some() || message.stopped;
+    let has_meta = !message.sources.is_empty() || message.stopped;
     if has_meta {
         ui.horizontal_wrapped(|ui| {
             if !message.sources.is_empty() {
@@ -546,9 +546,6 @@ fn show_message(ui: &mut egui::Ui, p: &Palette, markdown: &mut egui_commonmark::
                         ui.label(RichText::new(name).size(12.0).color(p.muted)).on_hover_text(file);
                     });
                 }
-            }
-            if let Some(speed) = message.speed {
-                theme::small(ui, p, tr!("{} tokens/s", speed));
             }
             if message.stopped {
                 theme::small(ui, p, t("Stopped"));

@@ -30,6 +30,10 @@ impl App {
             }
             theme::title(ui, &p, t("This PC & models"), t("What this computer can run, and the model that suits it best."));
 
+            if self.runtime.checked && self.chat_models().is_empty() {
+                self.getting_started(ui);
+            }
+
             match &self.profile {
                 None => {
                     theme::card(ui, &p, |ui| {
@@ -153,6 +157,34 @@ impl App {
         }
     }
 
+    /// The three steps from a fresh install to the first conversation.
+    fn getting_started(&self, ui: &mut egui::Ui) {
+        let p = self.palette;
+        let downloading = !self.pulls.lock().unwrap().is_empty();
+        let steps = [
+            (self.runtime.running, t("Install the engine"), t("Ollama is the free program that runs AI models on your computer. Use the button below, then come back: this page notices by itself.")),
+            (false, t("Install a model"), if downloading { t("Downloading… you can keep using your computer meanwhile.") } else { t("A model is the AI itself. Press Install on the recommended one below; it is a large download, done once.") }),
+            (false, t("Start chatting"), t("When the model is installed, press “Chat with it”. Everything then runs on this computer, without internet.")),
+        ];
+        theme::card(ui, &p, |ui| {
+            theme::h2(ui, &p, t("Getting started"));
+            // The first step not yet done is the one to do now.
+            let current = steps.iter().position(|(done, _, _)| !done).unwrap_or(0);
+            for (i, (done, title, text)) in steps.iter().enumerate() {
+                ui.horizontal_top(|ui| {
+                    let (mark, colour) = if *done { ("✓".to_string(), p.good) } else { ((i + 1).to_string(), if i == current { p.ink } else { p.faint }) };
+                    ui.add_sized([22.0, 22.0], egui::Label::new(RichText::new(mark).size(16.0).color(colour)));
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(*title).color(if i == current || *done { p.ink } else { p.faint }));
+                        if i == current {
+                            theme::small(ui, &p, *text);
+                        }
+                    });
+                });
+            }
+        });
+    }
+
     fn runtime_notice(&mut self, ui: &mut egui::Ui) {
         let p = self.palette;
         egui::Frame::none().fill(p.accent_soft).rounding(18.0).inner_margin(20.0).show(ui, |ui| {
@@ -206,20 +238,37 @@ impl App {
             } else {
                 theme::tag(ui, label, p.muted, p.code);
             }
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&choice.name).size(22.0));
-                theme::small(ui, &p, choice.quant.as_str());
-            });
+            ui.label(RichText::new(&choice.name).size(22.0));
             ui.label(&choice.why);
+            ui.add_space(2.0);
             theme::skills(ui, &p, &choice.skills);
-            ui.horizontal_wrapped(|ui| {
-                let params = match choice.active_b {
-                    Some(active) => tr!("{}B parameters ({}B active)", choice.params_b, active),
-                    None => tr!("{}B parameters", choice.params_b),
+            ui.add_space(2.0);
+            let people = self.profile.as_ref().map(|profile| crate::hardware::simultaneous(profile, choice.size_gb, self.settings.context_length)).unwrap_or(1);
+            egui::Grid::new(("pick_facts", &choice.repo)).num_columns(2).spacing([18.0, 4.0]).show(ui, |ui| {
+                theme::small(ui, &p, t("Speed"));
+                ui.label(t(crate::hardware::speed_in_words(choice.speed as f64)));
+                ui.end_row();
+                theme::small(ui, &p, t("Download"));
+                ui.label(tr!("{} GB, once. After that it works without internet.", choice.size_gb));
+                ui.end_row();
+                theme::small(ui, &p, t("Shared use"));
+                ui.label(if people <= 1 { t("One person at a time").to_string() } else { tr!("About {} people can use it at the same time", people) });
+                ui.end_row();
+            });
+            egui::CollapsingHeader::new(RichText::new(t("Technical details")).size(13.0).color(p.muted)).id_salt(("pick_details", &choice.repo)).show(ui, |ui| {
+                let size = match choice.active_b {
+                    Some(active) => tr!("{} billion parameters ({} active)", choice.params_b, active),
+                    None => tr!("{} billion parameters", choice.params_b),
                 };
-                for fact in [params, tr!("{} GB download", choice.size_gb), tr!("Licence: {}", choice.license), tr!("Released {}", choice.created_at), self.profile.as_ref().map(|profile| match crate::hardware::simultaneous(profile, choice.size_gb, self.settings.context_length) { 1 => t("Room for 1 conversation at a time").to_string(), n => tr!("Room for about {} conversations at once", n) }).unwrap_or_default()] {
+                for fact in [
+                    size,
+                    tr!("Compression: {}", choice.quant),
+                    tr!("Needs about {} GB of memory while running", choice.need_gb),
+                    tr!("Estimated speed: {} tokens per second", choice.speed),
+                    tr!("Licence: {}", choice.license),
+                    tr!("Released {}", choice.created_at),
+                ] {
                     theme::small(ui, &p, fact);
-                    theme::small(ui, &p, "·");
                 }
                 ui.hyperlink_to(RichText::new(tr!("{} on Hugging Face", choice.publisher)).size(13.0), choice.url());
             });
@@ -320,7 +369,7 @@ impl App {
                         });
                     }
                     (_, Some(Some(Ok(speed)))) => {
-                        ui.label(tr!("{} tokens/s", speed));
+                        ui.label(t(crate::hardware::speed_in_words(*speed))).on_hover_text(tr!("{} tokens per second", speed));
                     }
                     (_, Some(Some(Err(error)))) => {
                         ui.label(RichText::new(error).size(13.0).color(p.bad));
