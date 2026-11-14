@@ -204,8 +204,11 @@ pub fn danger(ui: &mut egui::Ui, p: &Palette, text: &str) -> egui::Response {
 pub fn copy_row(ui: &mut egui::Ui, p: &Palette, value: &str) -> bool {
     let mut copied = false;
     ui.horizontal(|ui| {
+        // Long values (links, folder paths) are shortened so the Copy button stays in view.
+        let room = (ui.available_width() - 90.0).max(120.0);
         egui::Frame::none().fill(p.code).rounding(10.0).inner_margin(Margin::symmetric(12.0, 6.0)).show(ui, |ui| {
-            ui.label(RichText::new(value).monospace().color(p.ink));
+            ui.set_max_width(room);
+            ui.add(egui::Label::new(RichText::new(value).monospace().color(p.ink)).truncate()).on_hover_text(value);
         });
         if ui.button("Copy").clicked() {
             ui.ctx().copy_text(value.to_string());
