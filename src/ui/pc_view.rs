@@ -324,69 +324,53 @@ impl App {
         }
     }
 
+    /// One block per installed model: its name, what it can do, and its figures.
     fn installed_table(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let p = self.palette;
         let speeds = self.speeds.lock().unwrap();
-        egui::Grid::new("installed").num_columns(6).spacing([22.0, 10.0]).show(ui, |ui| {
-            for heading in [t("Model"), t("What it can do"), t("Size"), t("At the same time"), t("Measured speed"), ""] {
-                theme::small(ui, &p, heading);
+        for (i, model) in self.runtime.models.iter().enumerate() {
+            if i > 0 {
+                ui.add_space(4.0);
+                ui.separator();
+                ui.add_space(4.0);
             }
-            ui.end_row();
-            for model in &self.runtime.models {
-                ui.horizontal(|ui| {
-                    ui.label(self.model_label(&model.name));
-                    if model.name == self.settings.default_model {
-                        theme::tag(ui, "default", p.accent, p.accent_soft);
-                    }
-                });
-                if model.is_helper() {
-                    theme::small(ui, &p, "—");
-                } else {
-                    ui.vertical(|ui| {
-                        ui.set_max_width(250.0);
-                        theme::skills(ui, &p, &crate::skills::of_installed(&model.name, &model.capabilities));
-                    });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(self.model_label(&model.name)).size(17.0));
+                if model.name == self.settings.default_model {
+                    theme::tag(ui, "default", p.accent, p.accent_soft);
                 }
-                ui.label(format!("{} GB", model.size_gb));
-                // How many conversations this model can hold at once here.
-                match (&self.profile, model.is_helper()) {
-                    (Some(profile), false) => {
-                        let hint = t("Estimated from memory: the model is loaded once, and each conversation in progress needs some more. The runtime answers a few at the very same moment (4 by default); the others wait briefly for their turn.");
-                        match crate::hardware::simultaneous(profile, model.size_gb, self.settings.context_length) {
-                            0 => ui.label(RichText::new(t("too large for this computer")).size(13.0).color(p.bad)).on_hover_text(hint),
-                            1 => ui.label(t("1 person")).on_hover_text(hint),
-                            n => ui.label(tr!("about {} people", n)).on_hover_text(hint),
-                        };
-                    }
-                    _ => theme::small(ui, &p, "—"),
-                }
-                match (model.is_helper(), speeds.get(&model.name)) {
-                    (true, _) => theme::small(ui, &p, t("document search helper")),
-                    (_, Some(None)) => {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            theme::small(ui, &p, t("Testing…"));
-                        });
-                    }
-                    (_, Some(Some(Ok(speed)))) => {
-                        ui.label(t(crate::hardware::speed_in_words(*speed))).on_hover_text(tr!("{} tokens per second", speed));
-                    }
-                    (_, Some(Some(Err(error)))) => {
-                        ui.label(RichText::new(error).size(13.0).color(p.bad));
-                    }
-                    (_, None) => theme::small(ui, &p, "—"),
-                }
-                ui.horizontal(|ui| {
-                    if !model.is_helper() && ui.small_button(t("Test speed")).clicked() {
-                        actions.push(Action::Measure(model.name.clone()));
-                    }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button(RichText::new(t("Remove")).color(p.bad)).clicked() {
                         actions.push(Action::Remove(model.name.clone()));
                     }
+                    if !model.is_helper() && ui.small_button(t("Test speed")).on_hover_text(t("Ask it a short question and time the answer")).clicked() {
+                        actions.push(Action::Measure(model.name.clone()));
+                    }
                 });
-                ui.end_row();
+            });
+            if model.is_helper() {
+                theme::small(ui, &p, tr!("{} GB · helps find passages in your documents; it does not chat", model.size_gb));
+                continue;
             }
-        });
+            theme::skills(ui, &p, &crate::skills::of_installed(&model.name, &model.capabilities));
+
+            // Size, how many people it can serve at once, and its speed once tested.
+            let mut facts = vec![tr!("{} GB", model.size_gb)];
+            if let Some(profile) = &self.profile {
+                facts.push(match crate::hardware::simultaneous(profile, model.size_gb, self.settings.context_length) {
+                    0 => t("too large for this computer").to_string(),
+                    1 => t("one person at a time").to_string(),
+                    n => tr!("about {} people at the same time", n),
+                });
+            }
+            match speeds.get(&model.name) {
+                Some(None) => facts.push(t("testing its speed…").to_string()),
+                Some(Some(Ok(speed))) => facts.push(t(crate::hardware::speed_in_words(*speed)).to_string()),
+                Some(Some(Err(error))) => facts.push(crate::i18n::t_dyn(error).into_owned()),
+                None => {}
+            }
+            theme::small(ui, &p, facts.join("  ·  "));
+        }
     }
 }
 
