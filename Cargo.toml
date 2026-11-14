@@ -1,6 +1,6 @@
 [package]
 name = "localpilot"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "Scan your PC, get the right open-weight model from Hugging Face, chat with it, connect it to your documents and tools, and specialise it."
 license = "MIT"
