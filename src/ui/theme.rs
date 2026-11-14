@@ -217,7 +217,12 @@ pub fn copy_row(ui: &mut egui::Ui, p: &Palette, value: &str) -> bool {
 
 /// Lay content out in a centred column of comfortable reading width.
 pub fn page(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+    let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+    // Set by the `--scroll` launch option.
+    if let Some(offset) = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::new("start_scrolled"))) {
+        area = area.vertical_scroll_offset(offset);
+    }
+    area.show(ui, |ui| {
         let side = ((ui.available_width() - 860.0) / 2.0).max(0.0) + 28.0;
         egui::Frame::none().inner_margin(Margin { left: side, right: side, top: 30.0, bottom: 48.0 }).show(ui, add);
     });

@@ -209,6 +209,10 @@ pub struct App {
     pub signin: Slot<(crate::oauth::Provider, crate::oauth::Identity)>,
     pub signin_cancel: Arc<AtomicBool>,
     pub signin_for_mail: bool,
+    /// Scroll position asked for at launch, and for how many frames it has been applied.
+    pub start_scrolled: Option<(f32, u32)>,
+    /// The provider whose one-time setup steps are being shown.
+    pub signin_setup: Option<crate::oauth::Provider>,
     pub sharing: SharingUi,
     pub admin: crate::ui::admin_view::AdminUi,
     /// Whether this computer holds an organisation (checked at start and after creating one).
@@ -281,6 +285,8 @@ impl App {
             signin: Slot::new(),
             signin_cancel: Default::default(),
             signin_for_mail: false,
+            start_scrolled: None,
+            signin_setup: None,
             sharing: SharingUi { peers: Vec::new(), searched: false, search: Slot::new(), connect: Slot::new(), chosen: None, address: String::new(), username: String::new(), password: String::new(), error: String::new(), admin_username: String::new(), admin_name: String::new(), admin_password: String::new(), create: Slot::new() },
             admin: crate::ui::admin_view::AdminUi::new(),
             org_exists: crate::org::exists(),
@@ -314,8 +320,9 @@ impl App {
         app
     }
 
-    /// Command-line options: `--view <screen>` opens on that screen and
-    /// `--chat <id>` opens a saved conversation.
+    /// Command-line options: `--view <screen>` opens on that screen,
+    /// `--chat <id>` opens a saved conversation, and `--scroll <points>`
+    /// opens the screen scrolled down by that much.
     fn apply_arguments(&mut self) {
         let args: Vec<String> = std::env::args().collect();
         let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
@@ -330,6 +337,9 @@ impl App {
                 "management" => View::Admin,
                 _ => View::Chat,
             };
+        }
+        if let Some(offset) = value("--scroll").and_then(|v| v.parse::<f32>().ok()) {
+            self.start_scrolled = Some((offset, 0));
         }
         if let Some(id) = value("--chat") {
             self.chat = chat::load(id);
@@ -387,10 +397,10 @@ impl App {
         self.signin.start(ctx, move || crate::oauth::sign_in(provider, &cancel).map(|who| (provider, who)));
     }
 
-    /// Buttons to sign in with each provider, or the state of a sign-in in progress.
+    /// Buttons to sign in with each provider. If a provider has not been
+    /// set up yet, its button opens the setup steps right here.
     pub fn sign_in_buttons(&mut self, ui: &mut egui::Ui, for_mail: bool) {
         use crate::oauth::{self, Provider};
-        let p = self.palette;
         if self.signin.running() {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -401,20 +411,87 @@ impl App {
             });
             return;
         }
-        let mut missing = Vec::new();
         ui.horizontal(|ui| {
             for provider in [Provider::Microsoft, Provider::Google] {
-                let ready = oauth::client(provider).is_some();
-                if !ready {
-                    missing.push(provider.label());
-                }
-                if ui.add_enabled(ready, egui::Button::new(tr!("Sign in with {}", provider.label()))).clicked() {
-                    self.start_sign_in(ui.ctx(), provider, for_mail);
+                if ui.button(tr!("Sign in with {}", provider.label())).clicked() {
+                    if oauth::client(provider).is_some() {
+                        self.signin_setup = None;
+                        self.start_sign_in(ui.ctx(), provider, for_mail);
+                    } else {
+                        self.signin_setup = Some(provider);
+                    }
                 }
             }
         });
-        if !missing.is_empty() {
-            theme::small(ui, &p, tr!("{} sign-in needs a one-time setup first: see Settings → Sign-in setup.", missing.join(t(" and "))));
+        if let Some(provider) = self.signin_setup {
+            let p = self.palette;
+            ui.add_space(4.0);
+            egui::Frame::none().fill(p.code).rounding(14.0).inner_margin(16.0).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(tr!("One step before the first {} sign-in", provider.label())).size(16.0));
+                theme::small(ui, &p, tr!("{} only lets apps it knows connect to mailboxes. LocalPilot has to be registered once — by you or your IT department, free, about ten minutes. Everyone in the company can then use the same identifier.", provider.label()));
+                self.sign_in_setup(ui, provider);
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if theme::primary(ui, &p, &tr!("Sign in with {}", provider.label()), oauth::client(provider).is_some()).clicked() {
+                        self.signin_setup = None;
+                        self.start_sign_in(ui.ctx(), provider, for_mail);
+                    }
+                    if ui.button(t("Not now")).clicked() {
+                        self.signin_setup = None;
+                    }
+                });
+            });
+        }
+    }
+
+    /// The steps to register the app with a provider, and the fields for the
+    /// identifiers that registration gives.
+    pub fn sign_in_setup(&mut self, ui: &mut egui::Ui, provider: crate::oauth::Provider) {
+        use crate::oauth::Provider;
+        let p = self.palette;
+        let before = self.settings.clone();
+        let (steps, page): (&[&str], &str) = match provider {
+            Provider::Microsoft => (
+                &[
+                    "1. Open the registration page (button below) and sign in with a Microsoft account.",
+                    "2. Name: LocalPilot. Supported account types: “Accounts in any organizational directory and personal Microsoft accounts”.",
+                    "3. Redirect URI: choose “Public client/native (mobile & desktop)” and enter  http://localhost",
+                    "4. Press Register, then copy the “Application (client) ID” shown on the overview page into the field below.",
+                    "5. Under API permissions, add Microsoft Graph → Delegated: Mail.Read, Mail.Send, Calendars.ReadWrite, offline_access, User.Read.",
+                ],
+                "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/CreateApplicationBlade",
+            ),
+            Provider::Google => (
+                &[
+                    "1. Open the Google Cloud console (button below), create a project, and enable the Gmail API and the Google Calendar API.",
+                    "2. Under “OAuth consent screen”, choose External, fill in the app name, and add the people who will use it as test users.",
+                    "3. Under Credentials → Create credentials → OAuth client ID, choose application type “Desktop app”.",
+                    "4. Copy the client ID and the client secret into the fields below.",
+                ],
+                "https://console.cloud.google.com/apis/credentials",
+            ),
+        };
+        for step in steps {
+            theme::small(ui, &p, *step);
+        }
+        if ui.button(t("Open the registration page")).clicked() {
+            let _ = open::that(page);
+        }
+        match provider {
+            Provider::Microsoft => {
+                theme::field_label(ui, &p, "Microsoft application (client) id");
+                ui.add(egui::TextEdit::singleline(&mut self.settings.microsoft_client_id).hint_text("00000000-0000-0000-0000-000000000000").desired_width(f32::INFINITY));
+            }
+            Provider::Google => {
+                theme::field_label(ui, &p, "Google client id");
+                ui.add(egui::TextEdit::singleline(&mut self.settings.google_client_id).hint_text("….apps.googleusercontent.com").desired_width(f32::INFINITY));
+                theme::field_label(ui, &p, "Google client secret");
+                ui.add(egui::TextEdit::singleline(&mut self.settings.google_client_secret).password(true).desired_width(f32::INFINITY));
+            }
+        }
+        if self.settings != before {
+            self.save_settings();
         }
     }
 
@@ -765,6 +842,14 @@ impl eframe::App for App {
             self.dark = Some(dark);
             self.palette = Palette::of(dark);
             theme::apply(ctx, &self.palette, dark);
+        }
+        if let Some((offset, frames)) = self.start_scrolled {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("start_scrolled"), offset));
+            self.start_scrolled = (frames < 120).then_some((offset, frames + 1));
+            if self.start_scrolled.is_none() {
+                ctx.data_mut(|d| d.remove::<f32>(egui::Id::new("start_scrolled")));
+            }
+            ctx.request_repaint();
         }
         self.housekeeping(ctx);
         self.sidebar(ctx);

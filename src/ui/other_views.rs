@@ -551,33 +551,12 @@ impl App {
             theme::card(ui, &p, |ui| {
                 theme::h2(ui, &p, t("Sign-in setup"));
                 theme::muted(ui, &p, t("“Sign in with Microsoft” and “Sign in with Google” need LocalPilot to be registered once with each of them — by you or your IT department, free of charge. The identifiers below are not passwords."));
-                theme::field_label(ui, &p, t("Microsoft application (client) id"));
-                ui.add(egui::TextEdit::singleline(&mut self.settings.microsoft_client_id).hint_text("00000000-0000-0000-0000-000000000000").desired_width(f32::INFINITY));
-                egui::CollapsingHeader::new(RichText::new(t("How to get it")).size(13.0).color(p.muted)).id_salt("ms_steps").show(ui, |ui| {
-                    for step in [
-                        t("1. Open entra.microsoft.com → Applications → App registrations → New registration."),
-                        t("2. Name: LocalPilot. Supported account types: “Accounts in any organizational directory and personal Microsoft accounts”."),
-                        t("3. Redirect URI: choose “Public client/native (mobile & desktop)” and enter  http://localhost"),
-                        t("4. Register, then copy the “Application (client) ID” shown on the overview page into the field above."),
-                        t("5. Under API permissions, add Microsoft Graph → Delegated: Mail.Read, Mail.Send, Calendars.ReadWrite, offline_access, User.Read."),
-                    ] {
-                        theme::small(ui, &p, step);
-                    }
-                });
-                theme::field_label(ui, &p, t("Google client id"));
-                ui.add(egui::TextEdit::singleline(&mut self.settings.google_client_id).hint_text("….apps.googleusercontent.com").desired_width(f32::INFINITY));
-                theme::field_label(ui, &p, t("Google client secret"));
-                ui.add(egui::TextEdit::singleline(&mut self.settings.google_client_secret).password(true).desired_width(f32::INFINITY));
-                egui::CollapsingHeader::new(RichText::new(t("How to get them")).size(13.0).color(p.muted)).id_salt("google_steps").show(ui, |ui| {
-                    for step in [
-                        t("1. Open console.cloud.google.com, create a project, and enable the Gmail API and the Google Calendar API."),
-                        t("2. Under “OAuth consent screen”, choose External, fill in the app name, and add the people who will use it as test users."),
-                        t("3. Under Credentials → Create credentials → OAuth client ID, choose application type “Desktop app”."),
-                        t("4. Copy the client ID and the client secret into the fields above."),
-                    ] {
-                        theme::small(ui, &p, step);
-                    }
-                });
+                for provider in [crate::oauth::Provider::Microsoft, crate::oauth::Provider::Google] {
+                    ui.add_space(6.0);
+                    egui::CollapsingHeader::new(RichText::new(provider.label()).size(16.0)).id_salt(("signin_setup", provider.label())).default_open(crate::oauth::client(provider).is_none()).show(ui, |ui| {
+                        self.sign_in_setup(ui, provider);
+                    });
+                }
             });
             if self.settings != before {
                 self.save_settings();

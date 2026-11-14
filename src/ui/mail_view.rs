@@ -43,7 +43,8 @@ impl MailState {
     pub fn new() -> Self {
         let account = mail::account();
         Self {
-            form: account.clone(),
+            // An empty form still shows the usual ports.
+            form: if account.configured() { account.clone() } else { mail::guess_servers("") },
             setup_open: !account.configured(),
             account,
             password: String::new(),
@@ -382,12 +383,12 @@ impl App {
                 egui::CollapsingHeader::new(RichText::new(t("Server settings")).size(13.0).color(p.muted)).id_salt("mail_servers").show(ui, |ui| {
                     egui::Grid::new("servers").num_columns(4).spacing([10.0, 8.0]).show(ui, |ui| {
                         theme::small(ui, &p, t("Incoming (IMAP)"));
-                        ui.add(egui::TextEdit::singleline(&mut form.imap_host).desired_width(260.0));
+                        ui.add_sized([280.0, 26.0], egui::TextEdit::singleline(&mut form.imap_host).hint_text("imap.example.com"));
                         theme::small(ui, &p, "port");
                         ui.add(egui::DragValue::new(&mut form.imap_port));
                         ui.end_row();
                         theme::small(ui, &p, t("Outgoing (SMTP)"));
-                        ui.add(egui::TextEdit::singleline(&mut form.smtp_host).desired_width(260.0));
+                        ui.add_sized([280.0, 26.0], egui::TextEdit::singleline(&mut form.smtp_host).hint_text("smtp.example.com"));
                         theme::small(ui, &p, "port");
                         ui.add(egui::DragValue::new(&mut form.smtp_port));
                         ui.end_row();
