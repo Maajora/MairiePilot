@@ -76,15 +76,24 @@ Your data (conversations, settings, indexes) lives in the per-user application d
 
 ## Setting up sign-in with Microsoft and Google
 
-Browser sign-in needs LocalPilot to be registered once with each provider, by you or your IT department (free). Settings → Sign-in setup lists the steps and takes the resulting identifiers. To build them into a release instead, set `LOCALPILOT_MICROSOFT_CLIENT_ID`, `LOCALPILOT_GOOGLE_CLIENT_ID` and `LOCALPILOT_GOOGLE_CLIENT_SECRET` when compiling.
+Browser sign-in needs LocalPilot to be registered once with each provider (free). Once the registrations are built into the app, people only press "Sign in with Microsoft" or "Sign in with Google".
 
-Company Microsoft 365 tenants often require an administrator to approve an outside app once. Google limits an unverified app to the test users listed in its consent screen.
+- **Release builds** read them from the repository's Actions settings: variables `LOCALPILOT_MICROSOFT_CLIENT_ID` and `LOCALPILOT_GOOGLE_CLIENT_ID`, secret `LOCALPILOT_GOOGLE_CLIENT_SECRET`.
+- **Local builds** (`packaging/macos.sh`) read them from a `signin.env` file at the root of the project, which git ignores:
+  ```
+  LOCALPILOT_MICROSOFT_CLIENT_ID=…
+  LOCALPILOT_GOOGLE_CLIENT_ID=…
+  LOCALPILOT_GOOGLE_CLIENT_SECRET=…
+  ```
+- Without them, Settings → Sign-in setup walks through the registration and takes the identifiers by hand.
+
+Company and school Microsoft 365 accounts often need their IT department to approve the app once ("Need admin approval"); Settings → Sign-in setup shows the link to send them. Google allows an unverified app only for the test users listed in its consent screen.
 
 ## Known limits
 
 - Pasting pictures and copied files was checked on a Mac only (text, a screenshot and a copied file); on Windows and Linux it uses the same code but has not been run. It needs `vendor/egui-winit`, a copy of egui's window layer with one small change (see `vendor/egui-winit/LOCALPILOT.md`).
 - The organisation server talks to the PCs over the local network without encryption. Use it on an office network or a VPN, not across the internet.
-- Sign-in with Microsoft and Google, and the Outlook, Gmail and calendar connections behind it, are written against the providers' documented APIs but have not been run against real accounts.
+- Sign-in with Microsoft and Google, and the Outlook, Gmail and calendar connections behind it, are written against the providers' documented APIs. The registrations are accepted by both providers, but a full sign-in has not been run against a real account.
 - Connecting to a real mailbox by address and password (IMAP/SMTP) has not been exercised either; summarising and reply drafting are tested with a real model. Replies sent that way are not copied to the Sent folder unless the provider does it itself.
 - The organisation features were tested on one machine acting as both server and PC, not yet across separate computers.
 - A person's conversations are copied to the server from the PC they are made on; signing in on a second PC does not bring them back.
