@@ -96,6 +96,23 @@ pub fn client(provider: Provider) -> Option<(String, String)> {
     }
 }
 
+/// True when this copy of the app has the provider's registration built in,
+/// so people only need to press "Sign in".
+pub fn built_in(provider: Provider) -> bool {
+    let present = |value: Option<&str>| value.is_some_and(|v| !v.trim().is_empty());
+    match provider {
+        Provider::Microsoft => present(option_env!("LOCALPILOT_MICROSOFT_CLIENT_ID")),
+        Provider::Google => present(option_env!("LOCALPILOT_GOOGLE_CLIENT_ID")) && present(option_env!("LOCALPILOT_GOOGLE_CLIENT_SECRET")),
+    }
+}
+
+/// The page where an organisation's Microsoft 365 administrator approves
+/// LocalPilot once for everyone (needed when users see "Need admin approval").
+pub fn admin_approval_link() -> Option<String> {
+    let (client_id, _) = client(Provider::Microsoft)?;
+    Some(format!("https://login.microsoftonline.com/common/adminconsent?client_id={}", encode(&client_id)))
+}
+
 pub fn encode(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
@@ -159,6 +176,19 @@ fn authorize_link(provider: Provider, client_id: &str, redirect: &str, state: &s
     link
 }
 
+/// What to tell the person when the provider sends them back without access.
+fn refusal(error: &str, detail: &str) -> String {
+    // Microsoft reports "your organisation must approve this app" with these codes.
+    let needs_admin = ["AADSTS65001", "AADSTS90094", "AADSTS90095", "AADSTS900941", "AADSTS65004"].iter().any(|code| detail.contains(code));
+    if needs_admin || (error == "access_denied" && detail.to_lowercase().contains("admin")) {
+        return "Your organisation has to approve LocalPilot once before you can sign in. Ask your IT department: Settings → Sign-in setup has the link to send them.".to_string();
+    }
+    match error {
+        "access_denied" => "Sign-in was not completed. If Microsoft said “Need admin approval”, your IT department has to approve LocalPilot once: Settings → Sign-in setup has the link to send them.".to_string(),
+        _ => format!("The provider refused the sign-in: {detail}"),
+    }
+}
+
 /// The values in "GET /?a=1&b=2 HTTP/1.1".
 fn query_of(request_line: &str) -> HashMap<String, String> {
     let target = request_line.split(' ').nth(1).unwrap_or("");
@@ -202,7 +232,7 @@ fn wait_for_code(listener: &TcpListener, state: &str, cancel: &AtomicBool) -> Re
         if let Some(error) = query.get("error") {
             let detail = query.get("error_description").cloned().unwrap_or_else(|| error.clone());
             let _ = browser.write_all(page("Sign-in was not completed", "You can close this window and try again in LocalPilot.").as_bytes());
-            return Err(if error == "access_denied" { "Sign-in was declined.".to_string() } else { format!("The provider refused the sign-in: {detail}") });
+            return Err(refusal(error, &detail));
         }
         // The state value proves this reply belongs to the sign-in we started.
         if query.get("state").map(String::as_str) != Some(state) {
@@ -373,6 +403,14 @@ mod tests {
     }
 
     #[test]
+    fn an_organisation_that_must_approve_the_app_is_explained() {
+        let admin = refusal("access_denied", "AADSTS90094: The grant requires admin permission.");
+        assert!(admin.starts_with("Your organisation has to approve LocalPilot once"), "{admin}");
+        assert!(refusal("consent_required", "AADSTS65001: The user or administrator has not consented").starts_with("Your organisation"));
+        assert!(refusal("invalid_request", "bad scope").starts_with("The provider refused the sign-in: bad scope"));
+    }
+
+    #[test]
     fn reply_parameters_are_decoded() {
         let query = query_of("GET /?code=M.C5%2Fabc%2B1&state=a%20b+c HTTP/1.1");
         assert_eq!(query["code"], "M.C5/abc+1");
@@ -407,7 +445,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let browser = std::thread::spawn(move || browser_returns(port, "/?error=access_denied&state=x"));
-        assert_eq!(wait_for_code(&listener, "x", &AtomicBool::new(false)).unwrap_err(), "Sign-in was declined.");
+        assert!(wait_for_code(&listener, "x", &AtomicBool::new(false)).unwrap_err().starts_with("Sign-in was not completed."));
         browser.join().unwrap();
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

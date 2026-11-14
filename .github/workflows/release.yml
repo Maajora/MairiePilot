@@ -22,6 +22,12 @@ jobs:
           - os: ubuntu-22.04
             artifact: LocalPilot-linux-x64.tar.gz
     runs-on: ${{ matrix.os }}
+    # Microsoft and Google sign-in registrations, built into the app so people
+    # only press "Sign in". Set under Settings → Secrets and variables → Actions.
+    env:
+      LOCALPILOT_MICROSOFT_CLIENT_ID: ${{ vars.LOCALPILOT_MICROSOFT_CLIENT_ID }}
+      LOCALPILOT_GOOGLE_CLIENT_ID: ${{ vars.LOCALPILOT_GOOGLE_CLIENT_ID }}
+      LOCALPILOT_GOOGLE_CLIENT_SECRET: ${{ secrets.LOCALPILOT_GOOGLE_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

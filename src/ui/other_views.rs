@@ -256,19 +256,24 @@ impl App {
                     None => {
                         ui.spinner();
                     }
-                    Some((access, calendars)) if access == "granted" => {
+                    Some((access, calendars, default)) if access == "granted" => {
+                        // Name the default calendar: events going somewhere unexpected is confusing.
+                        let default_label = match &default {
+                            Some(name) => tr!("The Mac's default calendar (“{}”)", name),
+                            None => t("The Mac's default calendar").to_string(),
+                        };
                         ui.horizontal(|ui| {
                             theme::small(ui, &p, t("New events go to"));
-                            let shown = if self.settings.calendar_name.is_empty() { t("The Mac's default calendar").to_string() } else { self.settings.calendar_name.clone() };
+                            let shown = if self.settings.calendar_name.is_empty() { default_label.clone() } else { self.settings.calendar_name.clone() };
                             egui::ComboBox::from_id_salt("calendar_choice").selected_text(shown).show_ui(ui, |ui| {
-                                ui.selectable_value(&mut self.settings.calendar_name, String::new(), t("The Mac's default calendar"));
+                                ui.selectable_value(&mut self.settings.calendar_name, String::new(), default_label.clone());
                                 for name in &calendars {
                                     ui.selectable_value(&mut self.settings.calendar_name, name.clone(), name);
                                 }
                             });
                         });
                     }
-                    Some((access, _)) if access == "undetermined" => {
+                    Some((access, _, _)) if access == "undetermined" => {
                         if self.mac_calendar_task.running() {
                             ui.spinner();
                         } else if theme::primary(ui, &p, t("Allow access to my calendars"), true).clicked() {
@@ -553,9 +558,29 @@ impl App {
                 theme::muted(ui, &p, t("“Sign in with Microsoft” and “Sign in with Google” need LocalPilot to be registered once with each of them — by you or your IT department, free of charge. The identifiers below are not passwords."));
                 for provider in [crate::oauth::Provider::Microsoft, crate::oauth::Provider::Google] {
                     ui.add_space(6.0);
-                    egui::CollapsingHeader::new(RichText::new(provider.label()).size(16.0)).id_salt(("signin_setup", provider.label())).default_open(crate::oauth::client(provider).is_none()).show(ui, |ui| {
+                    let built_in = crate::oauth::built_in(provider);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(provider.label()).size(16.0));
+                        if built_in {
+                            theme::tag(ui, t("Ready"), p.good, p.good.gamma_multiply(0.16));
+                        }
+                    });
+                    if built_in {
+                        theme::small(ui, &p, t("Built into this version: people only press “Sign in”, nothing to set up."));
+                    }
+                    let heading = if built_in { t("Use your organisation's own registration instead") } else { t("Set it up") };
+                    egui::CollapsingHeader::new(RichText::new(heading).size(13.0).color(p.muted)).id_salt(("signin_setup", provider.label())).default_open(crate::oauth::client(provider).is_none()).show(ui, |ui| {
                         self.sign_in_setup(ui, provider);
                     });
+                }
+                // Company Microsoft 365 accounts (e.g. a school or employer address) may need IT approval once.
+                if let Some(link) = crate::oauth::admin_approval_link() {
+                    ui.add_space(8.0);
+                    theme::field_label(ui, &p, "for company and school microsoft accounts");
+                    theme::small(ui, &p, t("If people see “Need admin approval” when signing in with a work or school address, their IT department has to approve LocalPilot once for everyone. Send them this link (it is safe to share):"));
+                    if theme::copy_row(ui, &p, &link) {
+                        self.toast("Copied");
+                    }
                 }
             });
             if self.settings != before {

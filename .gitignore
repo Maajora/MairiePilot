@@ -1,3 +1,5 @@
 target/
 dist/
 .DS_Store
+# Microsoft / Google sign-in registration for local builds
+signin.env

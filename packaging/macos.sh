@@ -3,6 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+# Sign-in registrations for this build, kept out of git (see README).
+if [ -f signin.env ]; then set -a; . ./signin.env; set +a; fi
 cargo build --release
 
 app="dist/LocalPilot.app"
