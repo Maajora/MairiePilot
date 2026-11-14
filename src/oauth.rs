@@ -106,6 +106,30 @@ pub fn built_in(provider: Provider) -> bool {
     }
 }
 
+/// True when a Microsoft sign-in page shows no refusal of the app.
+fn page_accepts(body: &str) -> bool {
+    !(body.contains("unauthorized_client") || body.contains("not enabled for consumers") || body.contains("AADSTS"))
+}
+
+/// Which kinds of Microsoft account the registration accepts:
+/// (personal accounts such as Outlook.com, work and school accounts).
+/// Asks Microsoft for its sign-in pages without signing in.
+pub fn microsoft_accounts() -> Result<(bool, bool), String> {
+    let (client_id, _) = client(Provider::Microsoft).ok_or("Microsoft sign-in is not set up.")?;
+    let accepts = |tenant: &str| -> Result<bool, String> {
+        let link = authorize_link(Provider::Microsoft, &client_id, "http://localhost:5000", "check", "check-verifier-0123456789").replace("/common/", &format!("/{tenant}/"));
+        let body = ureq::get(&link)
+            .set("user-agent", "Mozilla/5.0")
+            .timeout(Duration::from_secs(20))
+            .call()
+            .map_err(|_| "Could not reach Microsoft. Check the internet connection.".to_string())?
+            .into_string()
+            .unwrap_or_default();
+        Ok(page_accepts(&body))
+    };
+    Ok((accepts("consumers")?, accepts("organizations")?))
+}
+
 /// The page where an organisation's Microsoft 365 administrator approves
 /// LocalPilot once for everyone (needed when users see "Need admin approval").
 pub fn admin_approval_link() -> Option<String> {
@@ -182,6 +206,9 @@ fn refusal(error: &str, detail: &str) -> String {
     let needs_admin = ["AADSTS65001", "AADSTS90094", "AADSTS90095", "AADSTS900941", "AADSTS65004"].iter().any(|code| detail.contains(code));
     if needs_admin || (error == "access_denied" && detail.to_lowercase().contains("admin")) {
         return "Your organisation has to approve LocalPilot once before you can sign in. Ask your IT department: Settings → Sign-in setup has the link to send them.".to_string();
+    }
+    if error == "unauthorized_client" && detail.contains("consumers") {
+        return "This Microsoft registration does not accept personal accounts (Outlook.com, Hotmail) yet. Settings → Sign-in setup explains how to allow them.".to_string();
     }
     match error {
         "access_denied" => "Sign-in was not completed. If Microsoft said “Need admin approval”, your IT department has to approve LocalPilot once: Settings → Sign-in setup has the link to send them.".to_string(),
@@ -408,6 +435,14 @@ mod tests {
         assert!(admin.starts_with("Your organisation has to approve LocalPilot once"), "{admin}");
         assert!(refusal("consent_required", "AADSTS65001: The user or administrator has not consented").starts_with("Your organisation"));
         assert!(refusal("invalid_request", "bad scope").starts_with("The provider refused the sign-in: bad scope"));
+    }
+
+    #[test]
+    fn a_registration_refused_for_personal_accounts_is_recognised() {
+        assert!(!page_accepts("<p>unauthorized_client: The client does not exist or is not enabled for consumers.</p>"));
+        assert!(!page_accepts("AADSTS700016: Application not found"));
+        assert!(page_accepts("<html><title>Sign in to your account</title></html>"));
+        assert!(refusal("unauthorized_client", "The client does not exist or is not enabled for consumers").contains("personal accounts"));
     }
 
     #[test]

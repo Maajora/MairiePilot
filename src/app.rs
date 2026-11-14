@@ -221,6 +221,9 @@ pub struct App {
     pub start_scrolled: Option<(f32, u32)>,
     /// The provider whose one-time setup steps are being shown.
     pub signin_setup: Option<crate::oauth::Provider>,
+    /// Which Microsoft accounts the registration accepts: (personal, work and school).
+    pub ms_accounts: Option<Result<(bool, bool), String>>,
+    pub ms_check: Slot<(bool, bool)>,
     pub sharing: SharingUi,
     pub admin: crate::ui::admin_view::AdminUi,
     /// Whether this computer holds an organisation (checked at start and after creating one).
@@ -295,6 +298,8 @@ impl App {
             signin_for_mail: false,
             start_scrolled: None,
             signin_setup: None,
+            ms_accounts: None,
+            ms_check: Slot::new(),
             sharing: SharingUi { peers: Vec::new(), searched: false, search: Slot::new(), connect: Slot::new(), chosen: None, address: String::new(), username: String::new(), password: String::new(), error: String::new(), admin_username: String::new(), admin_name: String::new(), admin_password: String::new(), create: Slot::new() },
             admin: crate::ui::admin_view::AdminUi::new(),
             org_exists: crate::org::exists(),
@@ -413,6 +418,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(t("Finish signing in in your browser…"));
+                theme::small(ui, &self.palette, t("If the browser shows an error instead, press Cancel here."));
                 if ui.small_button(t("Cancel")).clicked() {
                     self.signin_cancel.store(true, Ordering::Relaxed);
                 }

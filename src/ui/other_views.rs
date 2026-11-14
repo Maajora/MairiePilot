@@ -513,6 +513,48 @@ impl App {
         });
     }
 
+    /// Which Microsoft accounts the registration lets in, and how to let
+    /// personal accounts in when they are refused.
+    fn microsoft_account_check(&mut self, ui: &mut egui::Ui) {
+        let p = self.palette;
+        if let Some(result) = self.ms_check.take() {
+            self.ms_accounts = Some(result);
+        }
+        if crate::oauth::client(crate::oauth::Provider::Microsoft).is_none() {
+            return;
+        }
+        match &self.ms_accounts {
+            None => {
+                if !self.ms_check.running() {
+                    self.ms_check.start(ui.ctx(), crate::oauth::microsoft_accounts);
+                }
+                theme::small(ui, &p, t("Checking which Microsoft accounts can sign in…"));
+            }
+            Some(Err(error)) => theme::small(ui, &p, error.as_str()),
+            Some(Ok((personal, work))) => {
+                let state = |ok: bool| if ok { t("accepted") } else { t("refused") };
+                theme::small(ui, &p, tr!("Personal accounts (Outlook.com, Hotmail): {} · Work and school accounts: {}", state(*personal), state(*work)));
+                if !*personal {
+                    egui::Frame::none().fill(p.code).rounding(12.0).inner_margin(12.0).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new(t("Personal Microsoft accounts are refused by this registration")).color(p.bad));
+                        for step in [
+                            t("1. Open entra.microsoft.com → App registrations → LocalPilot → Manifest."),
+                            t("2. Set \"requestedAccessTokenVersion\" (or \"accessTokenAcceptedVersion\") to 2 and save."),
+                            t("3. Then set \"signInAudience\" to \"AzureADandPersonalMicrosoftAccount\" and save."),
+                            t("4. Come back here and press Check again. Nothing changes in the app itself."),
+                        ] {
+                            theme::small(ui, &p, step);
+                        }
+                    });
+                }
+                if ui.small_button(t("Check again")).clicked() {
+                    self.ms_accounts = None;
+                }
+            }
+        }
+    }
+
     pub fn settings_view(&mut self, ui: &mut egui::Ui) {
         let p = self.palette;
         theme::page(ui, |ui| {
@@ -567,6 +609,9 @@ impl App {
                     });
                     if built_in {
                         theme::small(ui, &p, t("Built into this version: people only press “Sign in”, nothing to set up."));
+                    }
+                    if provider == crate::oauth::Provider::Microsoft {
+                        self.microsoft_account_check(ui);
                     }
                     let heading = if built_in { t("Use your organisation's own registration instead") } else { t("Set it up") };
                     egui::CollapsingHeader::new(RichText::new(heading).size(13.0).color(p.muted)).id_salt(("signin_setup", provider.label())).default_open(crate::oauth::client(provider).is_none()).show(ui, |ui| {
