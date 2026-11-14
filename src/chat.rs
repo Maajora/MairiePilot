@@ -112,17 +112,29 @@ pub fn delete(id: &str) {
     let _ = store::write("chats/index.json", &index);
 }
 
-/// Read a picture from disk and prepare it for the model: scaled down to a
-/// size models handle well, re-encoded as JPEG, base64-encoded.
-pub fn prepare_image(path: &Path) -> Result<String, String> {
+/// Prepare a picture for the model: scaled down to a size models handle
+/// well, transparent areas filled with white, re-encoded as JPEG,
+/// base64-encoded.
+pub fn prepare_picture(picture: image::DynamicImage) -> Result<String, String> {
     use base64::Engine;
-    let picture = image::open(path).map_err(|_| format!("{} is not an image this app can read (use PNG, JPEG or WebP).", path.file_name().unwrap_or_default().to_string_lossy()))?;
     let picture = if picture.width().max(picture.height()) > 1568 { picture.resize(1568, 1568, image::imageops::FilterType::Triangle) } else { picture };
+    // Screenshots can carry transparency (rounded window corners, shadows); JPEG cannot.
+    let rgba = picture.to_rgba8();
+    let mut flat = image::RgbImage::new(rgba.width(), rgba.height());
+    for (x, y, pixel) in rgba.enumerate_pixels() {
+        let alpha = pixel[3] as u32;
+        let over_white = |channel: u8| ((channel as u32 * alpha + 255 * (255 - alpha)) / 255) as u8;
+        flat.put_pixel(x, y, image::Rgb([over_white(pixel[0]), over_white(pixel[1]), over_white(pixel[2])]));
+    }
     let mut bytes = Vec::new();
-    image::DynamicImage::ImageRgb8(picture.to_rgb8())
-        .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg)
-        .map_err(|e| e.to_string())?;
+    image::DynamicImage::ImageRgb8(flat).write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg).map_err(|e| e.to_string())?;
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+/// Read a picture from disk and prepare it for the model.
+pub fn prepare_image(path: &Path) -> Result<String, String> {
+    let picture = image::open(path).map_err(|_| format!("{} is not an image this app can read (use PNG, JPEG or WebP).", path.file_name().unwrap_or_default().to_string_lossy()))?;
+    prepare_picture(picture)
 }
 
 /// Read a document from disk for attaching to a message.
@@ -449,6 +461,23 @@ mod tests {
         assert!(prepare_document(&dir.join("empty.txt")).unwrap_err().contains("no readable text"));
         assert!(prepare_document(&dir.join("song.mp3")).unwrap_err().contains("not a kind of file"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn large_transparent_screenshots_are_shrunk_and_flattened_onto_white() {
+        use base64::Engine;
+        // 3000 x 1000 screenshot, fully transparent on the left half and opaque red on the right.
+        let mut shot = image::RgbaImage::new(3000, 1000);
+        for (x, _, pixel) in shot.enumerate_pixels_mut() {
+            *pixel = if x < 1500 { image::Rgba([0, 0, 0, 0]) } else { image::Rgba([255, 0, 0, 255]) };
+        }
+        let encoded = prepare_picture(image::DynamicImage::ImageRgba8(shot)).unwrap();
+        let jpeg = base64::engine::general_purpose::STANDARD.decode(encoded).unwrap();
+        let decoded = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap().to_rgb8();
+        assert_eq!((decoded.width(), decoded.height()), (1568, 523)); // longest side 1568, same shape
+        let (left, right) = (decoded.get_pixel(200, 260), decoded.get_pixel(1400, 260));
+        assert!(left.0.iter().all(|c| *c > 245), "transparent area is {left:?}, not white");
+        assert!(right[0] > 230 && right[1] < 30 && right[2] < 30, "opaque area is {right:?}, not red");
     }
 
     #[test]

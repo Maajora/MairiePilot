@@ -7,6 +7,7 @@ mod calendar;
 mod calendar_tools;
 mod catalog;
 mod chat;
+mod clipboard;
 mod cloud;
 mod finetune;
 mod hardware;

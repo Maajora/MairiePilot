@@ -1,6 +1,6 @@
 //! The conversation screen.
 use super::theme::{self, Palette};
-use crate::app::{App, View};
+use crate::app::{App, Incoming, View};
 use crate::calendar;
 use crate::chat::{self, Message, Step};
 use eframe::egui::{self, Align, Layout, Margin, RichText};
@@ -46,17 +46,26 @@ impl App {
                 self.attach_file(ui.ctx(), &path);
             }
         }
-        // Documents finish reading in the background.
-        let read: Vec<Result<chat::Attachment, String>> = self.incoming_documents.lock().unwrap().drain(..).collect();
-        for document in read {
-            match document {
-                Ok(document) => {
+        // A paste that carried no text: a screenshot, a copied picture or copied files.
+        if ui.ctx().input_mut(|i| crate::clipboard::take_paste_request(&mut i.events)) {
+            self.paste_from_clipboard(ui.ctx());
+        }
+        // Pictures and documents finish reading in the background.
+        let arrived: Vec<Incoming> = self.incoming.lock().unwrap().drain(..).collect();
+        for item in arrived {
+            match item {
+                Incoming::Picture(Ok(picture)) if self.attachments.len() >= 4 => {
+                    let _ = picture;
+                    self.toast(t("Four pictures per message at most."));
+                }
+                Incoming::Picture(Ok(picture)) => self.attachments.push(picture),
+                Incoming::Document(Ok(document)) => {
                     if document.truncated {
                         self.toast(tr!("{} is long: the assistant will read only the beginning.", document.name));
                     }
                     self.documents.push(document);
                 }
-                Err(error) => self.toast(error),
+                Incoming::Picture(Err(error)) | Incoming::Document(Err(error)) | Incoming::Notice(error) => self.toast(error),
             }
         }
         self.calendar_window(ui.ctx());
@@ -115,6 +124,8 @@ impl App {
                 ui.add_space(side);
                 egui::Frame::none().fill(p.surface).stroke(egui::Stroke::new(1.0_f32, p.line)).rounding(24.0).inner_margin(Margin::symmetric(16.0, 8.0)).show(ui, |ui| {
                     ui.set_width((ui.available_width() - side).min(COLUMN) - 32.0);
+                    // Attached pictures and documents sit above the line being typed.
+                    ui.vertical(|ui| {
                     if !self.attachments.is_empty() {
                         let mut remove = None;
                         ui.horizontal(|ui| {
@@ -147,7 +158,7 @@ impl App {
                         }
                     }
                     ui.horizontal(|ui| {
-                        if ui.small_button(t("Attach")).on_hover_text(t("Add a picture or a document (PDF, Word, Excel, PowerPoint, text) for the assistant to read. You can also drop files onto the window.")).clicked() {
+                        if ui.small_button(t("Attach")).on_hover_text(tr!("Add a picture or a document (PDF, Word, Excel, PowerPoint, text) for the assistant to read. You can also drop files onto the window, or paste a screenshot with {}.", crate::clipboard::shortcut())).clicked() {
                             let kinds = ["png", "jpg", "jpeg", "webp", "pdf", "docx", "xlsx", "xlsm", "xls", "pptx", "odt", "ods", "odp", "txt", "md", "csv", "tsv", "json", "rtf", "html", "htm", "log", "xml", "yml", "yaml"];
                             if let Some(files) = rfd::FileDialog::new().set_title(t("Choose pictures or documents")).add_filter(t("Pictures and documents"), &kinds).pick_files() {
                                 for file in files {
@@ -186,6 +197,7 @@ impl App {
                                 send_now = true;
                             }
                         });
+                    });
                     });
                 });
             });
@@ -241,33 +253,33 @@ impl App {
 
     /// Attach a picture or a document, whichever the file is.
     fn attach_file(&mut self, ctx: &egui::Context, path: &Path) {
-        let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        if matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "webp") {
-            self.attach_image(path);
-            return;
-        }
-        if self.documents.len() >= 5 {
+        if !is_picture(path) && self.documents.len() >= 5 {
             self.toast(t("Five documents per message at most."));
             return;
         }
-        // Large PDFs take a moment to read; do it off the interface.
-        let (queue, path, ctx) = (self.incoming_documents.clone(), path.to_path_buf(), ctx.clone());
+        // Large pictures and PDFs take a moment to read; do it off the interface.
+        let (queue, path, ctx) = (self.incoming.clone(), path.to_path_buf(), ctx.clone());
         std::thread::spawn(move || {
-            let outcome = chat::prepare_document(&path);
-            queue.lock().unwrap().push(outcome);
+            queue.lock().unwrap().push(read_file(&path));
             ctx.request_repaint();
         });
     }
 
-    fn attach_image(&mut self, path: &Path) {
-        if self.attachments.len() >= 4 {
-            self.toast(t("Four pictures per message at most."));
-            return;
-        }
-        match chat::prepare_image(path) {
-            Ok(picture) => self.attachments.push(picture),
-            Err(error) => self.toast(error),
-        }
+    /// Paste what the clipboard holds besides text: a screenshot or picture
+    /// becomes an attached picture, copied files are attached like dropped ones.
+    fn paste_from_clipboard(&mut self, ctx: &egui::Context) {
+        let (queue, ctx) = (self.incoming.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let mut arrived = Vec::new();
+            match crate::clipboard::read() {
+                Ok(crate::clipboard::Content::Picture(picture)) => arrived.push(Incoming::Picture(chat::prepare_picture(picture))),
+                Ok(crate::clipboard::Content::Files(files)) => arrived.extend(files.iter().take(5).map(|file| read_file(file))),
+                Ok(crate::clipboard::Content::Nothing) => arrived.push(Incoming::Notice(t("There is no picture or file on the clipboard to paste.").to_string())),
+                Err(error) => arrived.push(Incoming::Notice(error)),
+            }
+            queue.lock().unwrap().extend(arrived);
+            ctx.request_repaint();
+        });
     }
 
     /// The events the model found, for the user to check before they go
@@ -577,4 +589,13 @@ fn document_chip(ui: &mut egui::Ui, p: &Palette, name: &str) {
     egui::Frame::none().fill(p.code).rounding(8.0).inner_margin(Margin::symmetric(9.0, 4.0)).show(ui, |ui| {
         ui.label(RichText::new(name).monospace().size(12.0).color(p.ink));
     });
+}
+
+fn is_picture(path: &Path) -> bool {
+    matches!(path.extension().map(|e| e.to_string_lossy().to_lowercase()).as_deref(), Some("png" | "jpg" | "jpeg" | "webp"))
+}
+
+/// Read one file for attaching, as a picture or a document.
+fn read_file(path: &Path) -> Incoming {
+    if is_picture(path) { Incoming::Picture(chat::prepare_image(path)) } else { Incoming::Document(chat::prepare_document(path)) }
 }

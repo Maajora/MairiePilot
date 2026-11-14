@@ -92,6 +92,14 @@ pub struct Pull {
     pub cancel: Arc<AtomicBool>,
 }
 
+/// Something finished being read in the background for the next message.
+pub enum Incoming {
+    Picture(Result<String, String>),
+    Document(Result<chat::Attachment, String>),
+    /// A message for the user, e.g. that the clipboard held nothing to paste.
+    Notice(String),
+}
+
 /// A question the user must answer before something is removed.
 pub struct Confirm {
     pub question: String,
@@ -199,7 +207,7 @@ pub struct App {
     pub attachments: Vec<String>,
     /// Documents waiting to be sent with the next message, and those still being read.
     pub documents: Vec<chat::Attachment>,
-    pub incoming_documents: Arc<Mutex<Vec<Result<chat::Attachment, String>>>>,
+    pub incoming: Arc<Mutex<Vec<Incoming>>>,
     pub thumbnails: HashMap<u64, egui::TextureHandle>,
     pub calendar: CalendarUi,
     /// Access to the Mac's calendars: ("granted" / "denied" / "undetermined", calendars that accept events).
@@ -277,7 +285,7 @@ impl App {
             mail: MailState::new(),
             attachments: Vec::new(),
             documents: Vec::new(),
-            incoming_documents: Default::default(),
+            incoming: Default::default(),
             thumbnails: HashMap::new(),
             calendar: CalendarUi { task: Slot::new(), events: Vec::new(), open: false },
             mac_calendar: None,
