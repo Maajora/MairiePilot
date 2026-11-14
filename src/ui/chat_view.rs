@@ -242,10 +242,31 @@ impl App {
         }
     }
 
+    /// The calendar new events go to, in words.
+    fn calendar_destination(&self) -> String {
+        use crate::calendar_tools::Source;
+        use crate::oauth::Provider;
+        match crate::calendar_tools::source() {
+            Some(Source::Mac) if !self.settings.calendar_name.is_empty() => format!("“{}”", self.settings.calendar_name),
+            Some(Source::Mac) => match self.mac_calendar.as_ref().and_then(|(_, _, default)| default.clone()) {
+                Some(name) => tr!("“{}” (your Mac's default calendar)", name),
+                None => t("your Mac's default calendar").to_string(),
+            },
+            Some(Source::Cloud(provider)) => {
+                let name = if provider == Provider::Microsoft { "Outlook" } else { "Google Calendar" };
+                match crate::oauth::identity(provider) {
+                    Some(who) => format!("{name} — {}", who.email),
+                    None => name.to_string(),
+                }
+            }
+            None => String::new(),
+        }
+    }
+
     /// True when events can go straight into the person's calendar.
     fn calendar_is_direct(&self) -> bool {
         match crate::calendar_tools::source() {
-            Some(crate::calendar_tools::Source::Mac) => self.mac_calendar.as_ref().is_some_and(|(access, _)| access == "granted"),
+            Some(crate::calendar_tools::Source::Mac) => self.mac_calendar.as_ref().is_some_and(|(access, _, _)| access == "granted"),
             Some(crate::calendar_tools::Source::Cloud(_)) => true,
             None => false,
         }
@@ -439,6 +460,7 @@ impl App {
     /// The answer currently being written.
     fn show_live(&mut self, ui: &mut egui::Ui) {
         let p = self.palette;
+        let destination = self.calendar_destination();
         let Some(live) = &self.live else { return };
         let mut state = live.live.lock().unwrap();
 
@@ -452,8 +474,9 @@ impl App {
             theme::small(ui, &p, format!("…  {}", crate::i18n::t_dyn(step.label())));
         }
 
-        // A change in OpenProject waits here for the user's decision.
+        // A change waits here for the user's decision.
         let mut decision = None;
+        let mut approve_rest = false;
         if let Some(approval) = &state.approval {
             egui::Frame::none().fill(p.surface).stroke(egui::Stroke::new(1.0_f32, p.line)).rounding(18.0).inner_margin(18.0).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -466,18 +489,36 @@ impl App {
                     _ => t("Allow this action?"),
                 };
                 ui.label(RichText::new(question).strong());
+                let calendar_change = approval.name.starts_with("calendar_");
                 egui::Grid::new("approval_args").num_columns(2).spacing([14.0, 4.0]).show(ui, |ui| {
                     if let Some(args) = approval.args.as_object() {
                         for (key, value) in args {
-                            ui.label(RichText::new(key).color(p.muted));
-                            let text = value.as_str().map(String::from).unwrap_or_else(|| value.to_string());
+                            // Internal identifiers mean nothing to the reader.
+                            if calendar_change && key == "id" {
+                                continue;
+                            }
+                            ui.label(RichText::new(field_name(key)).color(p.muted));
+                            let text = match value {
+                                serde_json::Value::Bool(yes) => if *yes { t("Yes") } else { t("No") }.to_string(),
+                                serde_json::Value::String(text) => text.clone(),
+                                other => other.to_string(),
+                            };
                             ui.add(egui::Label::new(text).wrap());
                             ui.end_row();
                         }
                     }
+                    if calendar_change {
+                        ui.label(RichText::new(t("Calendar")).color(p.muted));
+                        ui.label(&destination);
+                        ui.end_row();
+                    }
                 });
                 ui.horizontal(|ui| {
                     if theme::primary(ui, &p, t("Approve"), true).clicked() {
+                        decision = Some(true);
+                    }
+                    if ui.button(t("Approve all")).on_hover_text(t("Approve this change and the others the assistant makes in this answer, without asking again")).clicked() {
+                        approve_rest = true;
                         decision = Some(true);
                     }
                     if ui.button(t("Decline")).clicked() {
@@ -490,6 +531,9 @@ impl App {
                 ui.add(egui::Spinner::new().size(14.0).color(p.accent));
                 theme::small(ui, &p, if state.thinking.is_empty() { t("Working…") } else { t("Reasoning…") });
             });
+        }
+        if approve_rest {
+            state.approve_rest = true;
         }
         if let Some(approved) = decision {
             if let Some(approval) = state.approval.take() {
@@ -535,9 +579,9 @@ fn show_message(ui: &mut egui::Ui, p: &Palette, markdown: &mut egui_commonmark::
     }
     for step in &message.steps {
         if step.ok {
-            theme::small(ui, p, format!("✓  {}", crate::i18n::t_dyn(step.label())));
+            theme::small(ui, p, with_detail(format!("✓  {}", crate::i18n::t_dyn(step.label())), &step.detail));
         } else {
-            ui.label(RichText::new(format!("✕  {} — {}", crate::i18n::t_dyn(step.label()), crate::i18n::t_dyn(&step.error))).size(13.0).color(p.bad));
+            ui.label(RichText::new(format!("{} — {}", with_detail(format!("✕  {}", crate::i18n::t_dyn(step.label())), &step.detail), crate::i18n::t_dyn(&step.error))).size(13.0).color(p.bad));
         }
     }
     if !message.content.is_empty() {
@@ -598,4 +642,31 @@ fn is_picture(path: &Path) -> bool {
 /// Read one file for attaching, as a picture or a document.
 fn read_file(path: &Path) -> Incoming {
     if is_picture(path) { Incoming::Picture(chat::prepare_image(path)) } else { Incoming::Document(chat::prepare_document(path)) }
+}
+
+/// A step's label followed by what it was about, when known.
+fn with_detail(label: String, detail: &str) -> String {
+    if detail.is_empty() { label } else { format!("{label}: {detail}") }
+}
+
+/// The name of a field in an approval card.
+fn field_name(key: &str) -> String {
+    match key {
+        "title" => t("What"),
+        "date" => t("Day"),
+        "start" => t("Starts"),
+        "end" => t("Ends"),
+        "location" => t("Where"),
+        "notes" => t("Notes"),
+        "weekly" => t("Every week"),
+        "occurrence" => t("Currently"),
+        "project" => t("Project"),
+        "subject" => t("Subject"),
+        "description" => t("Details"),
+        "type" => t("Type"),
+        "comment" => t("Comment"),
+        "id" => t("Number"),
+        other => return other.to_string(),
+    }
+    .to_string()
 }

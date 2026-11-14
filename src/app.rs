@@ -210,9 +210,9 @@ pub struct App {
     pub incoming: Arc<Mutex<Vec<Incoming>>>,
     pub thumbnails: HashMap<u64, egui::TextureHandle>,
     pub calendar: CalendarUi,
-    /// Access to the Mac's calendars: ("granted" / "denied" / "undetermined", calendars that accept events).
-    pub mac_calendar: Option<(String, Vec<String>)>,
-    pub mac_calendar_task: Slot<(String, Vec<String>)>,
+    /// Access to the Mac's calendars: ("granted" / "denied" / "undetermined", calendars that accept events, the default one).
+    pub mac_calendar: Option<(String, Vec<String>, Option<String>)>,
+    pub mac_calendar_task: Slot<(String, Vec<String>, Option<String>)>,
     /// A browser sign-in in progress, and what it is for.
     pub signin: Slot<(crate::oauth::Provider, crate::oauth::Identity)>,
     pub signin_cancel: Arc<AtomicBool>,
@@ -392,8 +392,8 @@ impl App {
         }
         self.mac_calendar_task.start(ctx, move || {
             let access = if ask { crate::mac_calendar::request_access() } else { crate::mac_calendar::access() };
-            let calendars = if access == "granted" { crate::mac_calendar::writable_calendars().unwrap_or_default() } else { Vec::new() };
-            Ok((access, calendars))
+            let (calendars, default) = if access == "granted" { crate::mac_calendar::writable_calendars().unwrap_or_default() } else { (Vec::new(), None) };
+            Ok((access, calendars, default))
         });
     }
 

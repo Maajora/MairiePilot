@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-const MAX_TOOL_ROUNDS: usize = 6;
+/// How many times one answer may go back to the model after using tools.
+/// Adding a week of lessons takes one round per event with small models.
+const MAX_TOOL_ROUNDS: usize = 40;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(default)]
@@ -18,6 +20,8 @@ pub struct Step {
     pub name: String,
     pub ok: bool,
     pub error: String,
+    /// What was done, in a few words: which event, when, in which calendar.
+    pub detail: String,
 }
 
 impl Step {
@@ -174,6 +178,8 @@ pub struct Live {
     pub running: Option<String>,
     pub notices: Vec<String>,
     pub approval: Option<Approval>,
+    /// Set when the user chose to approve every remaining change in this answer.
+    pub approve_rest: bool,
     pub error: Option<String>,
     /// Set when the engine has finished; the finished message, if any.
     pub done: bool,
@@ -314,6 +320,13 @@ fn answer(chat: &Chat, reply: &mut Message, live: &Arc<Mutex<Live>>, cancel: &Ar
     if !tools.is_empty() && !can("tools") {
         notice("This model cannot use tools, so the calendar and OpenProject are unavailable in this chat.".into());
     }
+    // Small models tend to stop after one event or to only describe what they would do.
+    if use_tools && calendar_tools::ready() {
+        if let Some(last) = history.last_mut() {
+            let asked = last["content"].as_str().unwrap_or("").to_string();
+            last["content"] = json!(format!("[You can read and change the user's calendar with the calendar tools. To add several events, call calendar_create_event once for each event — several calls in one reply are fine — using exact dates (YYYY-MM-DD). Do not say an event was added unless the tool confirmed it.]\n{asked}"));
+        }
+    }
 
     for _ in 0..MAX_TOOL_ROUNDS {
         let mut body = json!({ "model": chat.model, "messages": history, "options": { "num_ctx": settings.context_length } });
@@ -357,7 +370,11 @@ fn answer(chat: &Chat, reply: &mut Message, live: &Arc<Mutex<Live>>, cancel: &Ar
             let args = call["function"]["arguments"].clone();
 
             let calendar_tool = name.starts_with("calendar_");
-            let approved = if openproject::needs_approval(&name) || calendar_tools::needs_approval(&name) {
+            let needs_approval = openproject::needs_approval(&name) || calendar_tools::needs_approval(&name);
+            let approve_rest = live.lock().unwrap().approve_rest;
+            let approved = if needs_approval && approve_rest {
+                true
+            } else if needs_approval {
                 let (reply_to, decision) = mpsc::channel();
                 live.lock().unwrap().approval = Some(Approval { name: name.clone(), args: args.clone(), reply: reply_to });
                 wake();
@@ -373,7 +390,7 @@ fn answer(chat: &Chat, reply: &mut Message, live: &Arc<Mutex<Live>>, cancel: &Ar
             } else {
                 Err("The user declined this action. Do not retry it; ask what they would like instead.".to_string())
             };
-            let step = Step { name: name.clone(), ok: result.is_ok(), error: result.as_ref().err().cloned().unwrap_or_default() };
+            let step = Step { name: name.clone(), ok: result.is_ok(), error: result.as_ref().err().cloned().unwrap_or_default(), detail: describe_action(&name, &args, result.as_ref().ok()) };
             reply.steps.push(step.clone());
             {
                 let mut state = live.lock().unwrap();
@@ -390,6 +407,38 @@ fn answer(chat: &Chat, reply: &mut Message, live: &Arc<Mutex<Live>>, cancel: &Ar
         }
     }
     Ok(())
+}
+
+/// What a tool did, in a few words for the user: which event, when, and in
+/// which calendar; which work package.
+pub fn describe_action(name: &str, args: &Value, result: Option<&Value>) -> String {
+    let text = |value: &Value, key: &str| value[key].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    match name {
+        "calendar_create_event" | "calendar_update_event" => {
+            let mut parts = Vec::new();
+            if let Some(title) = text(args, "title").or_else(|| result.and_then(|r| text(r, "title"))) {
+                parts.push(format!("“{title}”"));
+            }
+            let times = text(args, "start").map(|start| match text(args, "end") {
+                Some(end) => format!("{start}–{end}"),
+                None => start,
+            });
+            let when: Vec<String> = [text(args, "date"), times].into_iter().flatten().collect();
+            if !when.is_empty() {
+                parts.push(when.join(" "));
+            } else if let Some(start) = result.and_then(|r| text(r, "start")) {
+                parts.push(start);
+            }
+            if let Some(calendar) = result.and_then(|r| text(r, "calendar")) {
+                parts.push(crate::tr!("calendar “{}”", calendar));
+            }
+            parts.join(" · ")
+        }
+        "calendar_delete_event" => result.and_then(|r| text(&r["event"], "title")).map(|title| format!("“{title}”")).or_else(|| text(args, "occurrence")).unwrap_or_default(),
+        "create_work_package" => text(args, "subject").map(|subject| format!("“{subject}”")).unwrap_or_default(),
+        "add_comment" => args["id"].as_i64().map(|id| format!("#{id}")).unwrap_or_default(),
+        _ => String::new(),
+    }
 }
 
 fn wait_for_decision(decision: &mpsc::Receiver<bool>, cancel: &AtomicBool) -> bool {
@@ -478,6 +527,19 @@ mod tests {
         let (left, right) = (decoded.get_pixel(200, 260), decoded.get_pixel(1400, 260));
         assert!(left.0.iter().all(|c| *c > 245), "transparent area is {left:?}, not white");
         assert!(right[0] > 230 && right[1] < 30 && right[2] < 30, "opaque area is {right:?}, not red");
+    }
+
+    #[test]
+    fn actions_are_described_with_the_event_its_time_and_its_calendar() {
+        let args = json!({ "title": "G1 - English", "date": "2026-11-17", "start": "14:30", "end": "15:30" });
+        let result = json!({ "calendar": "Work", "start": "2026-11-17 14:30" });
+        assert_eq!(describe_action("calendar_create_event", &args, Some(&result)), "“G1 - English” · 2026-11-17 14:30–15:30 · calendar “Work”");
+        // A refused request still says which event it was about.
+        assert_eq!(describe_action("calendar_create_event", &args, None), "“G1 - English” · 2026-11-17 14:30–15:30");
+        let deleted = json!({ "deleted": true, "event": { "title": "Dentist" } });
+        assert_eq!(describe_action("calendar_delete_event", &json!({ "id": "x" }), Some(&deleted)), "“Dentist”");
+        assert_eq!(describe_action("add_comment", &json!({ "id": 42 }), None), "#42");
+        assert_eq!(describe_action("calendar_list_events", &json!({}), None), "");
     }
 
     #[test]

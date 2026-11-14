@@ -43,7 +43,11 @@ pub fn ready() -> bool {
 pub fn create(event: &Event) -> Result<Value, String> {
     match source().ok_or("No calendar is connected. Choose one on the Connections page.")? {
         Source::Mac => mac_calendar::create_event(event),
-        Source::Cloud(provider) => cloud::create_event(provider, event),
+        // Say which calendar it went to, as the Mac's does.
+        Source::Cloud(provider) => cloud::create_event(provider, event).map(|mut created| {
+            created["calendar"] = json!(if provider == Provider::Microsoft { "Outlook" } else { "Google Calendar" });
+            created
+        }),
     }
 }
 

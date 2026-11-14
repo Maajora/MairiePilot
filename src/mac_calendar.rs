@@ -54,15 +54,15 @@ pub fn request_access() -> String {
     run(&["request"], None).ok().and_then(|v| v["access"].as_str().map(String::from)).unwrap_or_else(|| "denied".into())
 }
 
-/// Names of the calendars that accept new events, the system's default first.
-pub fn writable_calendars() -> Result<Vec<String>, String> {
+/// Names of the calendars that accept new events, and the one the Mac
+/// puts new events in when none is chosen.
+pub fn writable_calendars() -> Result<(Vec<String>, Option<String>), String> {
     let list = run(&["calendars"], None)?;
-    let mut calendars: Vec<(bool, String)> = list
-        .as_array()
-        .map(|items| items.iter().filter(|c| c["writable"].as_bool() == Some(true)).filter_map(|c| Some((c["default"].as_bool() == Some(true), c["name"].as_str()?.to_string()))).collect())
-        .unwrap_or_default();
-    calendars.sort_by_key(|(is_default, _)| !*is_default);
-    Ok(calendars.into_iter().map(|(_, name)| name).collect())
+    let items = list.as_array().cloned().unwrap_or_default();
+    let name = |c: &Value| c["name"].as_str().map(String::from);
+    let default = items.iter().find(|c| c["default"].as_bool() == Some(true)).and_then(name);
+    let writable = items.iter().filter(|c| c["writable"].as_bool() == Some(true)).filter_map(name).collect();
+    Ok((writable, default))
 }
 
 /// Events between two local days (inclusive), repeating ones expanded.
