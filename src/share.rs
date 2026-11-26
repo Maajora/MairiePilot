@@ -101,7 +101,7 @@ pub fn start() -> Result<(), String> {
 
     // Announce this computer every two seconds so others can list it.
     std::thread::spawn(move || {
-        let beacon = json!({ "localpilot": 1, "name": host_name(), "port": PORT }).to_string();
+        let beacon = json!({ "mairiepilot": 1, "name": host_name(), "port": PORT }).to_string();
         while GENERATION.load(Ordering::SeqCst) == generation {
             // Re-read the address each time: laptops change networks.
             let local = local_address();
@@ -171,6 +171,8 @@ fn answer(method: &str, target: &str, user: &org::User, body: &Value) -> (&'stat
             let id = query_value(target, "user").and_then(|u| u.parse().ok()).unwrap_or(0);
             done(org::chat_of(id, &query_value(target, "id").unwrap_or_default()).and_then(|chat| to_json(serde_json::to_value(chat))))
         }
+        // The town hall's shared agenda, kept on this server.
+        (_, "/localpilot/agenda") | ("POST", "/localpilot/agenda/delete") => done(crate::agenda::serve(method, target, &user.display_name, body)),
         _ => ("404 Not Found", json!({ "error": "Unknown request." })),
     }
 }
@@ -288,7 +290,7 @@ pub fn discover(wait: Duration) -> Vec<Peer> {
     while started.elapsed() < wait {
         let Ok((n, from)) = socket.recv_from(&mut packet) else { continue };
         let Ok(beacon) = serde_json::from_slice::<Value>(&packet[..n]) else { continue };
-        if beacon["localpilot"].as_u64() != Some(1) {
+        if beacon["mairiepilot"].as_u64() != Some(1) {
             continue;
         }
         let peer = Peer {

@@ -357,7 +357,7 @@ impl App {
 
             theme::card(ui, &p, |ui| {
                 theme::h2(ui, &p, t("Sign in"));
-                theme::muted(ui, &p, t("For Outlook, Microsoft 365 and Gmail: sign in in your browser. LocalPilot never sees your password, and the same sign-in gives the assistant your calendar."));
+                theme::muted(ui, &p, t("For Outlook, Microsoft 365 and Gmail: sign in in your browser. MairiePilot never sees your password, and the same sign-in gives the assistant your calendar."));
                 self.sign_in_buttons(ui, true);
             });
 

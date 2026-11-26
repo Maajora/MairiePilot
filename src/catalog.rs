@@ -298,7 +298,7 @@ impl Recommendation {
 
 fn hf(path: &str) -> Result<Value, String> {
     ureq::get(&format!("{HF}{path}"))
-        .set("user-agent", "localpilot")
+        .set("user-agent", "mairiepilot")
         .timeout(Duration::from_secs(20))
         .call()
         .map_err(|e| format!("Hugging Face: {e}"))?

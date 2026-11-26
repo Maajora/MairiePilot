@@ -1,8 +1,10 @@
 //! The assistant's calendar tools in chat: look at the calendar, and add,
 //! change or delete events — each change only after the user approves it.
 //!
-//! The same tools work on whichever calendar the person uses: the Mac's own
-//! calendars, Outlook (Microsoft sign-in) or Google Calendar (Google sign-in).
+//! The same tools work on whichever calendar the person uses: the town
+//! hall's own agenda kept by MairiePilot (the default: nothing leaves the
+//! building), the Mac's own calendars, Outlook (Microsoft sign-in) or
+//! Google Calendar (Google sign-in).
 use crate::calendar::Event;
 use crate::oauth::{self, Provider};
 use crate::{cloud, mac_calendar, store};
@@ -10,6 +12,8 @@ use serde_json::{json, Value};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Source {
+    /// MairiePilot's own agenda (agenda.rs).
+    Local,
     Mac,
     Cloud(Provider),
 }
@@ -17,6 +21,7 @@ pub enum Source {
 impl Source {
     pub fn key(self) -> &'static str {
         match self {
+            Source::Local => "local",
             Source::Mac => "mac",
             Source::Cloud(Provider::Microsoft) => "microsoft",
             Source::Cloud(Provider::Google) => "google",
@@ -30,18 +35,24 @@ pub fn source() -> Option<Source> {
         "mac" => mac_calendar::available().then_some(Source::Mac),
         "microsoft" => oauth::identity(Provider::Microsoft).map(|_| Source::Cloud(Provider::Microsoft)),
         "google" => oauth::identity(Provider::Google).map(|_| Source::Cloud(Provider::Google)),
-        _ => None,
+        _ => Some(Source::Local),
     }
 }
 
-/// True when the assistant may use the calendar in chat.
+/// True when the assistant may use the calendar in chat. The town hall's
+/// own agenda is always available; an outside calendar once it is enabled.
 pub fn ready() -> bool {
-    store::settings().calendar_enabled && source().is_some()
+    match source() {
+        Some(Source::Local) => true,
+        Some(_) => store::settings().calendar_enabled,
+        None => false,
+    }
 }
 
 /// Add one event to the person's calendar.
 pub fn create(event: &Event) -> Result<Value, String> {
     match source().ok_or("No calendar is connected. Choose one on the Connections page.")? {
+        Source::Local => crate::agenda::tool_create(event, ""),
         Source::Mac => mac_calendar::create_event(event),
         // Say which calendar it went to, as the Mac's does.
         Source::Cloud(provider) => cloud::create_event(provider, event).map(|mut created| {
@@ -74,7 +85,8 @@ pub fn tool_definitions() -> Value {
                 "end": text("End time, HH:MM. Leave out if unknown (one hour is assumed)."),
                 "location": text("Where, if known."),
                 "notes": text("Other details, if any."),
-                "weekly": { "type": "boolean", "description": "True if the event repeats every week." }
+                "weekly": { "type": "boolean", "description": "True if the event repeats every week." },
+                "agenda": text("Which of the town hall's agendas it belongs to, when the town hall agenda is used: council, desk (front desk and office hours), registry (civil registry: weddings, births…), halls (community hall bookings) or technical (technical services).")
             }, "required": ["title", "date"] }),
         ),
         tool(
@@ -88,7 +100,8 @@ pub fn tool_definitions() -> Value {
                 "start": text("New start time, HH:MM."),
                 "end": text("New end time, HH:MM."),
                 "location": text("New place."),
-                "notes": text("New notes.")
+                "notes": text("New notes."),
+                "agenda": text("New agenda (town hall agenda only).")
             }, "required": ["id", "occurrence"] }),
         ),
         tool(
@@ -140,12 +153,16 @@ pub fn run_tool(name: &str, args: &Value) -> Result<Value, String> {
             let from = text_arg(args, "from").unwrap_or("");
             let to = text_arg(args, "to").unwrap_or(from);
             let events = match source {
+                Source::Local => crate::agenda::tool_list(from, to)?,
                 Source::Mac => mac_calendar::list_events(from, to)?,
                 Source::Cloud(provider) => cloud::list_events(provider, from, to)?,
             };
             Ok(json!({ "count": events.as_array().map_or(0, Vec::len), "events": events }))
         }
+        ("calendar_create_event", Source::Local) => crate::agenda::tool_create(&request.expect("checked above"), text_arg(args, "agenda").unwrap_or("")),
         ("calendar_create_event", _) => create(&request.expect("checked above")),
+        ("calendar_update_event", Source::Local) => crate::agenda::tool_update(args),
+        ("calendar_delete_event", Source::Local) => crate::agenda::tool_delete(args),
         ("calendar_update_event", Source::Mac) => mac_calendar::update_event(args),
         ("calendar_update_event", Source::Cloud(provider)) => cloud::update_event(provider, args),
         ("calendar_delete_event", Source::Mac) => mac_calendar::delete_event(args),

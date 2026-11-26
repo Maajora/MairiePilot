@@ -1,6 +1,18 @@
-# LocalPilot
+# MairiePilot
 
-A private AI assistant that runs on your own computer. LocalPilot looks at your PC, recommends the open-weight model from Hugging Face that suits it, installs it, and gives you a chat window — plus your documents, OpenProject, and specialised personas.
+L'assistant IA des petites mairies, qui tourne entièrement sur leurs propres ordinateurs. MairiePilot est dérivé de LocalPilot et y ajoute :
+
+- **Accueil** : la journée d'un coup d'œil (rendez-vous du jour, courriers à traiter, outils fréquents).
+- **Agenda de la mairie** : vue semaine ou jour, agendas colorés (Conseil & élus, Accueil, État civil, Salles, Services techniques). Il est stocké sur le serveur de la mairie et partagé avec les postes connectés ; l'assistant le lit et le modifie après validation.
+- **Outils de la mairie** : arrêtés, conseil municipal, salles, état civil, courriers, urbanisme, bulletin, archives. Chaque outil pose quelques questions puis prépare le document avec l'assistant, à partir des documents de la mairie, sans inventer de numéro ni de référence juridique.
+- Une interface claire, en français par défaut, avec la police Atkinson Hyperlegible (licence OFL, `assets/fonts/`).
+
+Les données (conversations, agenda, index des documents) restent dans le dossier de l'application, `MairiePilot`, distinct de celui de LocalPilot.
+
+---
+
+
+A private AI assistant that runs on your own computer. MairiePilot looks at your PC, recommends the open-weight model from Hugging Face that suits it, installs it, and gives you a chat window — plus your documents, OpenProject, and specialised personas.
 
 Native desktop app for Windows, macOS and Linux, written in Rust (egui). No browser and no web server; nothing is hosted by the vendor. Available in English and French.
 
@@ -21,13 +33,13 @@ Native desktop app for Windows, macOS and Linux, written in Rust (egui). No brow
 
 | System  | How |
 |---------|-----|
-| macOS   | Open `LocalPilot-…​.dmg`, drag LocalPilot to Applications, open it. |
-| Windows | Unzip and double-click `LocalPilot.exe`. Nothing to install. |
-| Linux   | Unpack the `.tar.gz` and run `./LocalPilot`. |
+| macOS   | Open `MairiePilot-…​.dmg`, drag MairiePilot to Applications, open it. |
+| Windows | Unzip and double-click `MairiePilot.exe`. Nothing to install. |
+| Linux   | Unpack the `.tar.gz` and run `./MairiePilot`. |
 
 The builds are not signed with a paid developer certificate, so the first launch of a *downloaded* copy shows a warning: on macOS, right-click the app → Open (or System Settings → Privacy & Security → Open Anyway); on Windows, "More info" → "Run anyway".
 
-LocalPilot uses [Ollama](https://ollama.com/download) to run models. If it is not installed, the app says so and links to the installer; it notices by itself once Ollama is running.
+MairiePilot uses [Ollama](https://ollama.com/download) to run models. If it is not installed, the app says so and links to the installer; it notices by itself once Ollama is running.
 
 ## Build it yourself
 
@@ -36,7 +48,7 @@ Requires [Rust](https://rustup.rs).
 ```
 cargo run --release        # run
 cargo test                 # unit tests
-packaging/macos.sh         # macOS: dist/LocalPilot.app and a .dmg
+packaging/macos.sh         # macOS: dist/MairiePilot.app and a .dmg
 ```
 
 Pushing a tag such as `v0.1.0` to GitHub runs `.github/workflows/release.yml`, which builds the Windows `.exe`, the macOS `.dmg` and the Linux archive and attaches them to a release.
@@ -76,7 +88,7 @@ Your data (conversations, settings, indexes) lives in the per-user application d
 
 ## Setting up sign-in with Microsoft and Google
 
-Browser sign-in needs LocalPilot to be registered once with each provider (free). Once the registrations are built into the app, people only press "Sign in with Microsoft" or "Sign in with Google".
+Browser sign-in needs MairiePilot to be registered once with each provider (free). Once the registrations are built into the app, people only press "Sign in with Microsoft" or "Sign in with Google".
 
 - **Release builds** read them from the repository's Actions settings: variables `LOCALPILOT_MICROSOFT_CLIENT_ID` and `LOCALPILOT_GOOGLE_CLIENT_ID`, secret `LOCALPILOT_GOOGLE_CLIENT_SECRET`.
 - **Local builds** (`packaging/macos.sh`) read them from a `signin.env` file at the root of the project, which git ignores:

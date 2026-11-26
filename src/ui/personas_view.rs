@@ -299,7 +299,7 @@ impl App {
             theme::muted(ui, &p, t("A persona tells a model how to behave. Training changes the model itself so the behaviour is built in — worth it when you have many examples (50 or more) of exactly how answers should look. It takes a while, and trains a smaller model than your chat model, so for most uses a persona on a larger model gives better answers."));
 
             if self.settings.remote() {
-                theme::muted(ui, &p, tr!("Training runs on the computer that hosts the AI. Open LocalPilot on {} to train a model; personas can be created from here.", self.settings.remote_name));
+                theme::muted(ui, &p, tr!("Training runs on the computer that hosts the AI. Open MairiePilot on {} to train a model; personas can be created from here.", self.settings.remote_name));
                 return;
             }
             let Some(plan) = self.plan.clone() else {

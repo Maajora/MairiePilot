@@ -9,7 +9,7 @@ pub fn data_dir() -> PathBuf {
         Some(custom) => PathBuf::from(custom),
         None => dirs::data_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("LocalPilot"),
+            .join("MairiePilot"),
     };
     let _ = fs::create_dir_all(&dir);
     dir
@@ -78,12 +78,14 @@ pub struct Settings {
     pub microsoft_client_id: String,
     pub google_client_id: String,
     pub google_client_secret: String,
+    /// The organisation's name as shown in the sidebar, e.g. "Mairie de Saint-Aubin".
+    pub organisation_name: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            language: "en".into(),
+            language: "fr".into(),
             ollama_url: LOCAL_OLLAMA.into(),
             default_model: String::new(),
             embed_model: "nomic-embed-text".into(),
@@ -105,6 +107,7 @@ impl Default for Settings {
             microsoft_client_id: String::new(),
             google_client_id: String::new(),
             google_client_secret: String::new(),
+            organisation_name: String::new(),
         }
     }
 }

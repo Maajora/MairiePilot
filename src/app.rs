@@ -13,6 +13,9 @@ use crate::tr;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum View {
+    Home,
+    Agenda,
+    Tools,
     Chat,
     Mail,
     Admin,
@@ -112,6 +115,7 @@ pub enum ConfirmAction {
     RemoveFolder(String),
     DeleteAccount(i64),
     DeletePersona(String),
+    DeleteAgendaEntry(String),
 }
 
 /// The "add to calendar" review window.
@@ -229,6 +233,10 @@ pub struct App {
     /// Whether this computer holds an organisation (checked at start and after creating one).
     pub org_exists: bool,
 
+    pub agenda: crate::ui::agenda_view::AgendaUi,
+    pub home: crate::ui::home_view::HomeUi,
+    pub tools: crate::ui::tools_view::ToolsUi,
+
     pub confirm: Option<Confirm>,
     toast: Option<(String, Instant)>,
 }
@@ -239,8 +247,8 @@ impl App {
         crate::i18n::set(crate::i18n::Language::from_code(&settings.language));
         theme::install_fonts(&cc.egui_ctx);
         let app = Self {
-            view: View::Chat,
-            palette: Palette::of(true),
+            view: View::Home,
+            palette: Palette::of(false),
             logo: theme::texture(&cc.egui_ctx, "logo", include_bytes!("../assets/brand/logo-mark.png")),
             dark: None,
             runtime: Runtime::default(),
@@ -303,6 +311,9 @@ impl App {
             sharing: SharingUi { peers: Vec::new(), searched: false, search: Slot::new(), connect: Slot::new(), chosen: None, address: String::new(), username: String::new(), password: String::new(), error: String::new(), admin_username: String::new(), admin_name: String::new(), admin_password: String::new(), create: Slot::new() },
             admin: crate::ui::admin_view::AdminUi::new(),
             org_exists: crate::org::exists(),
+            agenda: crate::ui::agenda_view::AgendaUi::new(),
+            home: crate::ui::home_view::HomeUi::new(),
+            tools: Default::default(),
             confirm: None,
             toast: None,
             settings,
@@ -348,6 +359,9 @@ impl App {
                 "settings" => View::Settings,
                 "mail" => View::Mail,
                 "management" => View::Admin,
+                "home" => View::Home,
+                "agenda" => View::Agenda,
+                "tools" => View::Tools,
                 _ => View::Chat,
             };
         }
@@ -443,7 +457,7 @@ impl App {
             egui::Frame::none().fill(p.code).rounding(14.0).inner_margin(16.0).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(RichText::new(tr!("One step before the first {} sign-in", provider.label())).size(16.0));
-                theme::small(ui, &p, tr!("{} only lets apps it knows connect to mailboxes. LocalPilot has to be registered once — by you or your IT department, free, about ten minutes. Everyone in the company can then use the same identifier.", provider.label()));
+                theme::small(ui, &p, tr!("{} only lets apps it knows connect to mailboxes. MairiePilot has to be registered once — by you or your IT department, free, about ten minutes. Everyone in the company can then use the same identifier.", provider.label()));
                 self.sign_in_setup(ui, provider);
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
@@ -469,7 +483,7 @@ impl App {
             Provider::Microsoft => (
                 &[
                     "1. Open the registration page (button below) and sign in with a Microsoft account.",
-                    "2. Name: LocalPilot. Supported account types: “Accounts in any organizational directory and personal Microsoft accounts”.",
+                    "2. Name: MairiePilot. Supported account types: “Accounts in any organizational directory and personal Microsoft accounts”.",
                     "3. Redirect URI: choose “Public client/native (mobile & desktop)” and enter  http://localhost",
                     "4. Press Register, then copy the “Application (client) ID” shown on the overview page into the field below.",
                     "5. Under API permissions, add Microsoft Graph → Delegated: Mail.Read, Mail.Send, Calendars.ReadWrite, offline_access, User.Read.",
@@ -604,7 +618,7 @@ impl App {
                 self.settings.default_model = models.first().cloned().unwrap_or_default();
                 self.save_settings();
             }
-            if self.runtime.checked && self.chat.is_none() && self.view == View::Chat && models.is_empty() {
+            if self.runtime.checked && self.chat.is_none() && matches!(self.view, View::Chat | View::Home) && models.is_empty() {
                 self.view = View::Pc; // first run: start with the PC check
             }
         }
@@ -620,12 +634,8 @@ impl App {
         if let Some(result) = self.signin.take() {
             match result {
                 Ok((provider, who)) => {
-                    // One sign-in serves both mail and calendar.
-                    if self.settings.calendar_source.is_empty() {
-                        self.settings.calendar_source = crate::calendar_tools::Source::Cloud(provider).key().into();
-                        self.settings.calendar_enabled = true;
-                        self.save_settings();
-                    }
+                    // The town hall agenda stays the assistant's calendar until
+                    // someone picks the outside one under Connections.
                     if self.signin_for_mail {
                         let account = crate::mail::Account { email: who.email.clone(), name: who.name.clone(), provider: Some(provider), ..Default::default() };
                         match crate::mail::save_account(&account, "") {
@@ -677,41 +687,69 @@ impl App {
             .frame(egui::Frame::none().fill(p.side).inner_margin(egui::Margin::symmetric(12.0, 14.0)))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
-                // The Ofloz mark beside the app's name.
+                // The white mark on a green tile, the app's name and the town hall's.
                 ui.horizontal(|ui| {
+                    let (tile, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
+                    ui.painter().rect_filled(tile, 12.0, p.accent);
                     let size = self.logo.size_vec2();
-                    let height = 38.0;
-                    ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(self.logo.id(), size)).fit_to_exact_size(egui::vec2(height * size.x / size.y, height)));
-                    ui.label(RichText::new("LocalPilot").size(17.0).color(Color32::from_rgb(0xf5, 0xf5, 0xf7)));
+                    let mark = egui::Rect::from_center_size(tile.center(), egui::vec2(24.0 * size.x / size.y, 24.0));
+                    ui.painter().image(self.logo.id(), mark, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.label(RichText::new("MairiePilot").font(theme::bold(18.0)).color(p.ink));
+                        if !self.settings.organisation_name.trim().is_empty() {
+                            ui.label(RichText::new(self.settings.organisation_name.trim()).size(13.0).color(p.side_muted));
+                        }
+                    });
                 });
                 ui.add_space(12.0);
-                let new_chat = egui::Button::new(RichText::new(t("New chat")).color(Color32::from_rgb(0x1d, 0x1d, 0x1f))).fill(Color32::from_rgb(0xf5, 0xf5, 0xf7)).stroke(egui::Stroke::NONE).rounding(99.0);
-                if ui.add_sized([ui.available_width(), 32.0], new_chat).clicked() {
-                    self.new_chat();
-                }
-                ui.add_space(10.0);
 
+                use crate::ui::icons::Icon;
                 let items = [
-                    (View::Chat, t("Chat")),
-                    (View::Mail, t("Mail")),
-                    (View::Pc, t("This PC & models")),
-                    (View::Knowledge, t("Documents & NAS")),
-                    (View::Connections, t("Connections")),
-                    (View::Personas, t("Personas & training")),
-                    (View::Admin, t("Management")),
-                    (View::Settings, t("Settings")),
+                    (View::Home, t("Home"), Icon::Home),
+                    (View::Chat, t("Assistant"), Icon::Chat),
+                    (View::Agenda, t("Agenda"), Icon::Calendar),
+                    (View::Tools, t("Town hall tools"), Icon::Tools),
+                    (View::Mail, t("Mail"), Icon::Mail),
+                    (View::Knowledge, t("Documents & NAS"), Icon::Folder),
                 ];
-                for (view, label) in items {
-                    if view == View::Admin && !self.can_manage() {
-                        continue;
-                    }
-                    if side_item(ui, &p, label, self.view == view, None, true).0 {
+                let setup = [
+                    (View::Pc, t("This PC & models"), Icon::Computer),
+                    (View::Connections, t("Connections"), Icon::Link),
+                    (View::Personas, t("Personas & training"), Icon::Person),
+                    (View::Admin, t("Management"), Icon::People),
+                    (View::Settings, t("Settings"), Icon::Gear),
+                ];
+                for (view, label, icon) in items {
+                    if side_item(ui, &p, label, self.view == view, None, Some(icon)).0 {
+                        if view == View::Chat && self.view != View::Chat {
+                            self.focus_input = true;
+                        }
                         self.view = view;
                     }
                 }
+                ui.add_space(8.0);
+                egui::CollapsingHeader::new(RichText::new(t("Setup")).font(theme::bold(13.5)).color(p.side_muted)).id_salt("setup_menu").default_open(matches!(self.view, View::Pc | View::Connections | View::Personas | View::Admin | View::Settings)).show(ui, |ui| {
+                    for (view, label, icon) in setup {
+                        if view == View::Admin && !self.can_manage() {
+                            continue;
+                        }
+                        if side_item(ui, &p, label, self.view == view, None, Some(icon)).0 {
+                            self.view = view;
+                        }
+                    }
+                });
 
                 ui.add_space(10.0);
-                ui.label(RichText::new(t("[ conversations ]")).monospace().size(11.5).color(p.side_muted));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(t("Conversations")).font(theme::bold(13.5)).color(p.side_muted));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let new_chat = egui::Button::new(RichText::new(format!("+ {}", t("New"))).font(theme::bold(13.5)).color(p.accent)).fill(p.surface).stroke(egui::Stroke::new(1.0_f32, p.line)).rounding(8.0);
+                        if ui.add(new_chat).on_hover_text(t("New conversation")).clicked() {
+                            self.new_chat();
+                        }
+                    });
+                });
 
                 // The runtime indicator is pinned to the bottom; the list scrolls above it.
                 egui::TopBottomPanel::bottom("runtime_status").frame(egui::Frame::none().inner_margin(egui::Margin { top: 8.0, ..Default::default() })).show_separator_line(false).show_inside(ui, |ui| {
@@ -726,7 +764,7 @@ impl App {
                         } else {
                             if self.settings.remote() { tr!("{} is not reachable", self.settings.remote_name) } else { t("Model runtime not running").to_string() }
                         };
-                        ui.label(RichText::new(text).monospace().size(11.5).color(p.side_muted));
+                        ui.label(RichText::new(text).size(12.5).color(p.side_muted));
                     });
                 });
 
@@ -736,7 +774,7 @@ impl App {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     for info in &self.chats {
                         let selected = current.as_deref() == Some(info.id.as_str());
-                        let (clicked, removed) = side_item(ui, &p, &info.title, selected, Some(t("Delete conversation")), false);
+                        let (clicked, removed) = side_item(ui, &p, &info.title, selected, Some(t("Delete conversation")), None);
                         if clicked {
                             open = Some(info.id.clone());
                         }
@@ -797,6 +835,7 @@ impl App {
             }
             ConfirmAction::RemoveFolder(id) => crate::knowledge::remove_source(&id),
             ConfirmAction::DeleteAccount(id) => self.admin.action.start(ctx, move || crate::org::admin_delete_user(id).map(|_| t("Account deleted.").to_string())),
+            ConfirmAction::DeleteAgendaEntry(id) => self.agenda.remove.start(ctx, move || crate::agenda::delete(&id)),
             ConfirmAction::DeletePersona(name) => {
                 if let Err(error) = finetune::delete_persona(&name) {
                     self.toast(error);
@@ -824,25 +863,42 @@ impl App {
 }
 
 /// One row in the sidebar. Returns (clicked, delete clicked).
-fn side_item(ui: &mut egui::Ui, p: &Palette, label: &str, selected: bool, delete_hint: Option<&str>, mono: bool) -> (bool, bool) {
+/// With an icon: a screen of the app (taller row, larger text) rather than a conversation.
+fn side_item(ui: &mut egui::Ui, p: &Palette, label: &str, selected: bool, delete_hint: Option<&str>, icon: Option<crate::ui::icons::Icon>) -> (bool, bool) {
+    let main = icon.is_some();
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, if main { 40.0 } else { 32.0 }), egui::Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let hovered = response.hovered() || ui.rect_contains_pointer(rect);
-    if selected || hovered {
-        ui.painter().rect_filled(rect, 9.0, p.side_hover);
+    if selected {
+        ui.painter().rect_filled(rect, 10.0, Color32::from_rgb(0xd3, 0xe6, 0xda));
+    } else if hovered {
+        ui.painter().rect_filled(rect, 10.0, p.side_hover);
     }
     let room = if delete_hint.is_some() && hovered { width - 40.0 } else { width - 20.0 };
-    let colour = if selected { Color32::WHITE } else { p.side_ink };
-    let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), if mono { egui::FontId::monospace(12.5) } else { egui::FontId::proportional(14.0) }, colour);
+    let colour = if selected { Color32::from_rgb(0x1d, 0x46, 0x33) } else { p.side_ink };
+    let font = match (main, selected) {
+        (true, true) => theme::bold(15.0),
+        (true, false) => egui::FontId::proportional(15.0),
+        (false, true) => theme::bold(14.0),
+        (false, false) => egui::FontId::proportional(14.0),
+    };
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), font, colour);
     job.wrap = egui::text::TextWrapping { max_width: room, max_rows: 1, break_anywhere: true, ..Default::default() };
+    let mut left = rect.left() + 10.0;
+    if let Some(icon) = icon {
+        let place = egui::Rect::from_center_size(egui::pos2(left + 10.0, rect.center().y), egui::vec2(20.0, 20.0));
+        crate::ui::icons::draw(ui.painter(), place, icon, if selected { colour } else { p.side_muted });
+        left += 30.0;
+    }
     let galley = ui.fonts(|f| f.layout_job(job));
-    ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0), galley, colour);
+    ui.painter().galley(egui::pos2(left, rect.center().y - galley.size().y / 2.0), galley, colour);
 
     let mut removed = false;
     if let (Some(hint), true) = (delete_hint, hovered) {
         let x_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 16.0, rect.center().y), egui::vec2(22.0, 22.0));
         let x = ui.interact(x_rect, ui.id().with(("delete", label, rect.top() as i32)), egui::Sense::click()).on_hover_text(hint);
-        ui.painter().text(x_rect.center(), egui::Align2::CENTER_CENTER, "×", egui::FontId::proportional(16.0), if x.hovered() { Color32::WHITE } else { p.side_muted });
+        ui.painter().text(x_rect.center(), egui::Align2::CENTER_CENTER, "×", egui::FontId::proportional(16.0), if x.hovered() { p.bad } else { p.side_muted });
         removed = x.clicked();
     }
     (response.clicked() && !removed, removed)
@@ -850,12 +906,11 @@ fn side_item(ui: &mut egui::Ui, p: &Palette, label: &str, selected: bool, delete
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Follow the system's light or dark appearance.
-        let dark = ctx.style().visuals.dark_mode;
-        if self.dark != Some(dark) {
-            self.dark = Some(dark);
-            self.palette = Palette::of(dark);
-            theme::apply(ctx, &self.palette, dark);
+        // One light appearance, whatever the system's setting.
+        if self.dark.is_none() {
+            self.dark = Some(false);
+            self.palette = Palette::of(false);
+            theme::apply(ctx, &self.palette, false);
         }
         if let Some((offset, frames)) = self.start_scrolled {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new("start_scrolled"), offset));
@@ -869,6 +924,9 @@ impl eframe::App for App {
         self.sidebar(ctx);
         let fill = self.palette.paper;
         egui::CentralPanel::default().frame(egui::Frame::none().fill(fill)).show(ctx, |ui| match self.view {
+            View::Home => self.home_view(ui),
+            View::Agenda => self.agenda_view(ui),
+            View::Tools => self.tools_view(ui),
             View::Chat => self.chat_view(ui),
             View::Mail => self.mail_view(ui),
             View::Admin if self.can_manage() => self.admin_view(ui),

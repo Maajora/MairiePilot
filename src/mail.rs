@@ -14,7 +14,7 @@ use mailparse::{MailHeaderMap, ParsedMail};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-const KEYCHAIN_SERVICE: &str = "LocalPilot mail";
+const KEYCHAIN_SERVICE: &str = "MairiePilot mail";
 /// How much of a long message the model is shown.
 pub const BODY_LIMIT: usize = 12_000;
 

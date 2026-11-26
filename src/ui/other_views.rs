@@ -219,6 +219,10 @@ impl App {
             let before = self.settings.clone();
 
             theme::field_label(ui, &p, t("which calendar"));
+            let local = matches!(self.settings.calendar_source.as_str(), "" | "local");
+            if ui.radio(local, t("The town hall agenda in MairiePilot (kept on this computer or the organisation's server)")).clicked() {
+                self.settings.calendar_source = Source::Local.key().to_string();
+            }
             if mac_calendar::available() {
                 ui.radio_value(&mut self.settings.calendar_source, Source::Mac.key().to_string(), t("This Mac's calendars (every account set up in the Calendar app)"));
             }
@@ -283,8 +287,8 @@ impl App {
                         theme::small(ui, &p, t("Your Mac will ask you to confirm."));
                     }
                     Some(_) => {
-                        ui.label(RichText::new(t("This Mac has refused LocalPilot access to calendars.")).color(p.bad));
-                        theme::small(ui, &p, t("To allow it: System Settings → Privacy & Security → Calendars → turn on LocalPilot (full access), then come back here."));
+                        ui.label(RichText::new(t("This Mac has refused MairiePilot access to calendars.")).color(p.bad));
+                        theme::small(ui, &p, t("To allow it: System Settings → Privacy & Security → Calendars → turn on MairiePilot (full access), then come back here."));
                         if ui.button(t("Check again")).clicked() {
                             self.check_calendar_access(ui.ctx(), false);
                         }
@@ -452,7 +456,7 @@ impl App {
                 }
                 ui.add_space(4.0);
                 theme::small(ui, &p, t("Several people can work at the same time and each can pick any installed model. Every different model in use takes its own share of memory, so agreeing on one or two keeps answers fast; when memory is full, requests wait their turn."));
-                theme::small(ui, &p, t("Keep LocalPilot open on this computer. The first time, your system may ask to allow network connections: accept. Use it on your office network or a VPN — sign-ins and conversations are not encrypted on the way."));
+                theme::small(ui, &p, t("Keep MairiePilot open on this computer. The first time, your system may ask to allow network connections: accept. Use it on your office network or a VPN — sign-ins and conversations are not encrypted on the way."));
             }
         });
 
@@ -539,7 +543,7 @@ impl App {
                         ui.set_width(ui.available_width());
                         ui.label(RichText::new(t("Personal Microsoft accounts are refused by this registration")).color(p.bad));
                         for step in [
-                            t("1. Open entra.microsoft.com → App registrations → LocalPilot → Manifest."),
+                            t("1. Open entra.microsoft.com → App registrations → MairiePilot → Manifest."),
                             t("2. Set \"requestedAccessTokenVersion\" (or \"accessTokenAcceptedVersion\") to 2 and save."),
                             t("3. Then set \"signInAudience\" to \"AzureADandPersonalMicrosoftAccount\" and save."),
                             t("4. Come back here and press Check again. Nothing changes in the app itself."),
@@ -563,6 +567,8 @@ impl App {
             let before = self.settings.clone();
 
             theme::card(ui, &p, |ui| {
+                theme::field_label(ui, &p, t("Name shown in the sidebar"));
+                ui.add(egui::TextEdit::singleline(&mut self.settings.organisation_name).hint_text(t("e.g. Mairie de Saint-Aubin")).desired_width(f32::INFINITY));
                 theme::field_label(ui, &p, "Language / Langue");
                 let current = crate::i18n::Language::from_code(&self.settings.language);
                 egui::ComboBox::from_id_salt("language").selected_text(current.name()).show_ui(ui, |ui| {
@@ -597,7 +603,7 @@ impl App {
             let before = self.settings.clone();
             theme::card(ui, &p, |ui| {
                 theme::h2(ui, &p, t("Sign-in setup"));
-                theme::muted(ui, &p, t("“Sign in with Microsoft” and “Sign in with Google” need LocalPilot to be registered once with each of them — by you or your IT department, free of charge. The identifiers below are not passwords."));
+                theme::muted(ui, &p, t("“Sign in with Microsoft” and “Sign in with Google” need MairiePilot to be registered once with each of them — by you or your IT department, free of charge. The identifiers below are not passwords."));
                 for provider in [crate::oauth::Provider::Microsoft, crate::oauth::Provider::Google] {
                     ui.add_space(6.0);
                     let built_in = crate::oauth::built_in(provider);
@@ -622,7 +628,7 @@ impl App {
                 if let Some(link) = crate::oauth::admin_approval_link() {
                     ui.add_space(8.0);
                     theme::field_label(ui, &p, "for company and school microsoft accounts");
-                    theme::small(ui, &p, t("If people see “Need admin approval” when signing in with a work or school address, their IT department has to approve LocalPilot once for everyone. Send them this link (it is safe to share):"));
+                    theme::small(ui, &p, t("If people see “Need admin approval” when signing in with a work or school address, their IT department has to approve MairiePilot once for everyone. Send them this link (it is safe to share):"));
                     if theme::copy_row(ui, &p, &link) {
                         self.toast("Copied");
                     }

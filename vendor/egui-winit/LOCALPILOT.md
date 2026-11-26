@@ -6,7 +6,7 @@ with one change in `src/lib.rs`, where the paste shortcut is handled.
 **Why:** upstream turns Cmd/Ctrl+V into a text paste and drops the key press. When the
 clipboard holds a screenshot or copied files there is no text, so the application
 never learns that a paste was requested. With this change the key press is passed on
-as a normal key event in that case, which lets LocalPilot paste pictures and files.
+as a normal key event in that case, which lets MairiePilot paste pictures and files.
 
 Pasting text behaves exactly as before.
 

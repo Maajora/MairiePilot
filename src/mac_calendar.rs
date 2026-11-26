@@ -11,7 +11,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-/// The helper sits next to the app's own program inside LocalPilot.app.
+/// The helper sits next to the app's own program inside MairiePilot.app.
 fn helper() -> Option<PathBuf> {
     if let Some(custom) = std::env::var_os("LOCALPILOT_CALENDAR_HELPER") {
         return Some(PathBuf::from(custom)).filter(|p| p.exists());
@@ -26,7 +26,7 @@ pub fn available() -> bool {
 }
 
 fn run(command: &[&str], input: Option<&Value>) -> Result<Value, String> {
-    let program = helper().ok_or("Direct calendar access needs the installed LocalPilot app on a Mac.")?;
+    let program = helper().ok_or("Direct calendar access needs the installed MairiePilot app on a Mac.")?;
     let mut process = Command::new(program);
     process.args(command).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     hide_window(&mut process);

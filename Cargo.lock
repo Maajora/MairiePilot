@@ -2467,40 +2467,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70"
 
 [[package]]
-name = "localpilot"
-version = "0.1.4"
-dependencies = [
- "arboard",
- "argon2",
- "base64 0.22.1",
- "calamine",
- "chrono",
- "dirs",
- "eframe",
- "egui_commonmark",
- "iana-time-zone",
- "image",
- "imap",
- "keyring",
- "lettre",
- "mailparse",
- "native-tls",
- "open",
- "pdf-extract",
- "rand 0.8.8",
- "regex",
- "rfd",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "sysinfo",
- "ureq",
- "winresource",
- "zip 2.6.1",
-]
-
-[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2542,6 +2508,40 @@ dependencies = [
  "charset",
  "data-encoding",
  "quoted_printable",
+]
+
+[[package]]
+name = "mairiepilot"
+version = "0.1.4"
+dependencies = [
+ "arboard",
+ "argon2",
+ "base64 0.22.1",
+ "calamine",
+ "chrono",
+ "dirs",
+ "eframe",
+ "egui_commonmark",
+ "iana-time-zone",
+ "image",
+ "imap",
+ "keyring",
+ "lettre",
+ "mailparse",
+ "native-tls",
+ "open",
+ "pdf-extract",
+ "rand 0.8.8",
+ "regex",
+ "rfd",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sysinfo",
+ "ureq",
+ "winresource",
+ "zip 2.6.1",
 ]
 
 [[package]]

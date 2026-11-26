@@ -102,11 +102,11 @@ fn escape(text: &str) -> String {
 /// reads them in the user's own time zone, as written on the timetable.
 pub fn to_ics(events: &[Event]) -> String {
     let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
-    let mut lines = vec!["BEGIN:VCALENDAR".to_string(), "VERSION:2.0".into(), "PRODID:-//Ofloz//LocalPilot//EN".into(), "CALSCALE:GREGORIAN".into()];
+    let mut lines = vec!["BEGIN:VCALENDAR".to_string(), "VERSION:2.0".into(), "PRODID:-//Ofloz//MairiePilot//EN".into(), "CALSCALE:GREGORIAN".into()];
     for event in events {
         let Some(date) = parse_date(&event.date) else { continue };
         lines.push("BEGIN:VEVENT".into());
-        lines.push(format!("UID:{:016x}@localpilot", rand::random::<u64>()));
+        lines.push(format!("UID:{:016x}@mairiepilot", rand::random::<u64>()));
         lines.push(format!("DTSTAMP:{stamp}"));
         match parse_time(&event.start) {
             Some(start) => {

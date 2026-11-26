@@ -1,4 +1,4 @@
-"""LoRA fine-tuning for LocalPilot.
+"""LoRA fine-tuning for MairiePilot.
 
 Takes a base model from Hugging Face and a file of example conversations,
 trains a LoRA adapter on them, merges the adapter into the model and converts

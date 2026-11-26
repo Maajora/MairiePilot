@@ -1,5 +1,5 @@
 [package]
-name = "localpilot"
+name = "mairiepilot"
 version = "0.1.4"
 edition = "2021"
 description = "Scan your PC, get the right open-weight model from Hugging Face, chat with it, connect it to your documents and tools, and specialise it."
@@ -60,7 +60,7 @@ keyring = { version = "3", features = ["windows-native"] }
 keyring = { version = "3", features = ["async-secret-service", "async-io", "crypto-rust"] }
 
 [package.metadata.bundle]
-name = "LocalPilot"
-identifier = "app.localpilot.desktop"
+name = "MairiePilot"
+identifier = "app.mairiepilot.desktop"
 category = "Productivity"
 short_description = "A private AI assistant matched to your PC"

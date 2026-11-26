@@ -125,6 +125,9 @@ mod tests {
         let files = [
             ("app.rs", include_str!("app.rs")),
             ("ui/admin_view.rs", include_str!("ui/admin_view.rs")),
+            ("ui/agenda_view.rs", include_str!("ui/agenda_view.rs")),
+            ("ui/home_view.rs", include_str!("ui/home_view.rs")),
+            ("ui/tools_view.rs", include_str!("ui/tools_view.rs")),
             ("ui/chat_view.rs", include_str!("ui/chat_view.rs")),
             ("ui/mail_view.rs", include_str!("ui/mail_view.rs")),
             ("ui/other_views.rs", include_str!("ui/other_views.rs")),

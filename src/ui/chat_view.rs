@@ -12,10 +12,10 @@ use crate::i18n::t;
 use crate::tr;
 
 const SUGGESTIONS: &[&str] = &[
-    "Draft a polite email postponing a meeting to next week",
-    "Summarise the key points of a document I paste",
+    "Draft a traffic order for the Christmas market",
     "Turn my rough notes into meeting minutes",
-    "Plan my week from this list of tasks",
+    "Answer a resident's request",
+    "What is in the agenda this week?",
 ];
 const COLUMN: f32 = 760.0;
 
@@ -27,7 +27,7 @@ impl App {
         if models.is_empty() {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.28);
-                theme::eyebrow(ui, &p, "localpilot");
+                theme::eyebrow(ui, &p, "mairiepilot");
                 ui.label(RichText::new(t("Your AI, on your own PC.")).size(44.0));
                 ui.add_space(4.0);
                 ui.set_max_width(520.0);
@@ -71,8 +71,9 @@ impl App {
         self.calendar_window(ui.ctx());
 
         // ---- top bar: which model answers, and what it may draw on
-        egui::TopBottomPanel::top("chat_head").frame(egui::Frame::none().fill(p.paper).inner_margin(Margin::symmetric(20.0, 10.0))).show_inside(ui, |ui| {
+        egui::TopBottomPanel::top("chat_head").frame(egui::Frame::none().fill(p.paper).inner_margin(Margin { left: 28.0, right: 28.0, top: 16.0, bottom: 10.0 })).show_separator_line(false).show_inside(ui, |ui| {
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
                 let before = self.settings.clone();
                 egui::ComboBox::from_id_salt("chat_model").width(260.0).selected_text(self.model_label(&self.settings.default_model)).show_ui(ui, |ui| {
                     for name in &models {
@@ -108,7 +109,7 @@ impl App {
         // ---- what the chosen model can do
         if let Some(model) = self.runtime.models.iter().find(|m| m.name == self.settings.default_model) {
             let skills = crate::skills::of_installed(&model.name, &model.capabilities);
-            egui::TopBottomPanel::top("chat_skills").frame(egui::Frame::none().fill(p.paper).inner_margin(Margin { left: 20.0, right: 20.0, top: 0.0, bottom: 8.0 })).show_separator_line(false).show_inside(ui, |ui| {
+            egui::TopBottomPanel::top("chat_skills").frame(egui::Frame::none().fill(p.paper).inner_margin(Margin { left: 28.0, right: 28.0, top: 4.0, bottom: 14.0 })).show_inside(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     theme::small(ui, &p, t("This model:"));
                     theme::skills(ui, &p, &skills);
@@ -214,8 +215,8 @@ impl App {
                     ui.label(RichText::new(t("Everything stays on this computer.")).size(20.0).color(p.faint));
                     ui.add_space(12.0);
                     for suggestion in SUGGESTIONS {
-                        if ui.button(*suggestion).clicked() {
-                            self.input = suggestion.to_string();
+                        if ui.button(crate::i18n::t(suggestion)).clicked() {
+                            self.input = crate::i18n::t(suggestion).to_string();
                             self.focus_input = true;
                         }
                     }
@@ -247,6 +248,7 @@ impl App {
         use crate::calendar_tools::Source;
         use crate::oauth::Provider;
         match crate::calendar_tools::source() {
+            Some(Source::Local) => t("the town hall agenda").to_string(),
             Some(Source::Mac) if !self.settings.calendar_name.is_empty() => format!("“{}”", self.settings.calendar_name),
             Some(Source::Mac) => match self.mac_calendar.as_ref().and_then(|(_, _, default)| default.clone()) {
                 Some(name) => tr!("“{}” (your Mac's default calendar)", name),
@@ -266,6 +268,7 @@ impl App {
     /// True when events can go straight into the person's calendar.
     fn calendar_is_direct(&self) -> bool {
         match crate::calendar_tools::source() {
+            Some(crate::calendar_tools::Source::Local) => true,
             Some(crate::calendar_tools::Source::Mac) => self.mac_calendar.as_ref().is_some_and(|(access, _, _)| access == "granted"),
             Some(crate::calendar_tools::Source::Cloud(_)) => true,
             None => false,
@@ -355,6 +358,7 @@ impl App {
             // they are handed to the calendar app as a file.
             let direct = self.calendar_is_direct();
             let target = match crate::calendar_tools::source() {
+                Some(crate::calendar_tools::Source::Local) => t("the town hall agenda").to_string(),
                 Some(crate::calendar_tools::Source::Cloud(provider)) if direct => tr!("my {} calendar", provider.label()),
                 Some(crate::calendar_tools::Source::Mac) if direct && !self.settings.calendar_name.is_empty() => format!("“{}”", self.settings.calendar_name),
                 _ => t("my calendar").to_string(),
@@ -416,7 +420,7 @@ impl App {
         }
     }
 
-    fn send_message(&mut self, ctx: &egui::Context) {
+    pub(crate) fn send_message(&mut self, ctx: &egui::Context) {
         let mut text = self.input.trim().to_string();
         if (text.is_empty() && self.attachments.is_empty() && self.documents.is_empty()) || self.live.is_some() {
             return;
@@ -448,6 +452,11 @@ impl App {
         let error = state.error.take();
         drop(state);
         self.live = None;
+        // The assistant changed the agenda: show it straight away.
+        if result.as_ref().is_some_and(|m| m.steps.iter().any(|s| s.ok && s.name.starts_with("calendar_") && s.name != "calendar_list_events")) {
+            self.agenda.reload();
+            self.home.reload();
+        }
         if let (Some(message), Some(chat)) = (result, self.chat.as_mut()) {
             chat.messages.push(message);
         }

@@ -1,6 +1,6 @@
 //! Organisation accounts.
 //!
-//! A company runs LocalPilot on one computer that serves the models (the
+//! A company runs MairiePilot on one computer that serves the models (the
 //! "server"). That computer keeps the organisation's own database — a single
 //! SQLite file in its data folder, nothing hosted elsewhere — holding the
 //! accounts and a copy of each person's conversations.
@@ -349,7 +349,7 @@ pub fn is_server() -> bool {
     settings.share_enabled && !settings.remote()
 }
 
-fn call(method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
+pub(crate) fn call(method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
     let settings = store::settings();
     let request = ureq::request(method, &format!("{}{path}", settings.ollama_url.trim_end_matches('/')))
         .set("x-localpilot-key", &settings.remote_key)
@@ -379,7 +379,7 @@ pub fn sign_in(base_url: &str, username: &str, password: &str) -> Result<(String
             Ok((data["token"].as_str().unwrap_or("").to_string(), parse(data["user"].clone())?, data["name"].as_str().unwrap_or("Server").to_string()))
         }
         Err(ureq::Error::Status(_, r)) => Err(r.into_json::<Value>().ok().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or_else(|| "Sign-in was refused.".into())),
-        Err(_) => Err("Could not reach that computer. Check that LocalPilot is open there with the organisation server turned on, and that both are on the same network.".into()),
+        Err(_) => Err("Could not reach that computer. Check that MairiePilot is open there with the organisation server turned on, and that both are on the same network.".into()),
     }
 }
 

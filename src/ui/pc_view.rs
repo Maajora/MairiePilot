@@ -191,7 +191,7 @@ impl App {
             ui.set_width(ui.available_width());
             if self.settings.remote() {
                 ui.label(RichText::new(tr!("{} is not reachable right now.", self.settings.remote_name)).strong());
-                ui.label(t("Check that the computer is on, that LocalPilot is open there with sharing turned on, and that both are on the same network. To go back to this PC's own AI, use the Connections page."));
+                ui.label(t("Check that the computer is on, that MairiePilot is open there with sharing turned on, and that both are on the same network. To go back to this PC's own AI, use the Connections page."));
             } else if self.runtime.installed {
                 ui.label(RichText::new(t("The model runtime is installed but not running.")).strong());
                 ui.horizontal(|ui| {

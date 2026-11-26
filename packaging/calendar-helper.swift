@@ -1,8 +1,8 @@
-// calendar-helper — LocalPilot's bridge to the Mac's calendars (EventKit).
+// calendar-helper — MairiePilot's bridge to the Mac's calendars (EventKit).
 //
 // The Mac's calendar store holds every account set up in the Calendar app
 // (iCloud, Google, Exchange…), so this one bridge reaches all of them.
-// Built by packaging/macos.sh and shipped inside LocalPilot.app.
+// Built by packaging/macos.sh and shipped inside MairiePilot.app.
 //
 // Usage: calendar-helper <command>, input as JSON on stdin where noted,
 // output as JSON on stdout. Dates are local time, "yyyy-MM-dd HH:mm".
@@ -40,7 +40,7 @@ func accessState() -> String {
 
 func requireAccess() {
     if accessState() != "granted" {
-        fail("LocalPilot is not allowed to use your calendars yet. Allow it on the Connections page.")
+        fail("MairiePilot is not allowed to use your calendars yet. Allow it on the Connections page.")
     }
 }
 

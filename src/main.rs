@@ -1,7 +1,8 @@
-//! LocalPilot — a private AI assistant matched to your PC.
+//! MairiePilot — a private AI assistant matched to your PC.
 // On Windows, run as a windowed app without a console.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agenda;
 mod app;
 mod calendar;
 mod calendar_tools;
@@ -38,11 +39,11 @@ const ICON: &[u8] = include_bytes!("../assets/brand/icon.png");
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("LocalPilot")
+            .with_title("MairiePilot")
             .with_inner_size([1240.0, 820.0])
             .with_min_inner_size([860.0, 560.0])
             .with_icon(eframe::icon_data::from_png_bytes(ICON).expect("built-in icon is valid")),
         ..Default::default()
     };
-    eframe::run_native("LocalPilot", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
+    eframe::run_native("MairiePilot", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
 }

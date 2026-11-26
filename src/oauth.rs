@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const KEYCHAIN_SERVICE: &str = "LocalPilot sign-in";
+const KEYCHAIN_SERVICE: &str = "MairiePilot sign-in";
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -131,7 +131,7 @@ pub fn microsoft_accounts() -> Result<(bool, bool), String> {
 }
 
 /// The page where an organisation's Microsoft 365 administrator approves
-/// LocalPilot once for everyone (needed when users see "Need admin approval").
+/// MairiePilot once for everyone (needed when users see "Need admin approval").
 pub fn admin_approval_link() -> Option<String> {
     let (client_id, _) = client(Provider::Microsoft)?;
     Some(format!("https://login.microsoftonline.com/common/adminconsent?client_id={}", encode(&client_id)))
@@ -205,13 +205,13 @@ fn refusal(error: &str, detail: &str) -> String {
     // Microsoft reports "your organisation must approve this app" with these codes.
     let needs_admin = ["AADSTS65001", "AADSTS90094", "AADSTS90095", "AADSTS900941", "AADSTS65004"].iter().any(|code| detail.contains(code));
     if needs_admin || (error == "access_denied" && detail.to_lowercase().contains("admin")) {
-        return "Your organisation has to approve LocalPilot once before you can sign in. Ask your IT department: Settings → Sign-in setup has the link to send them.".to_string();
+        return "Your organisation has to approve MairiePilot once before you can sign in. Ask your IT department: Settings → Sign-in setup has the link to send them.".to_string();
     }
     if error == "unauthorized_client" && detail.contains("consumers") {
         return "This Microsoft registration does not accept personal accounts (Outlook.com, Hotmail) yet. Settings → Sign-in setup explains how to allow them.".to_string();
     }
     match error {
-        "access_denied" => "Sign-in was not completed. If Microsoft said “Need admin approval”, your IT department has to approve LocalPilot once: Settings → Sign-in setup has the link to send them.".to_string(),
+        "access_denied" => "Sign-in was not completed. If Microsoft said “Need admin approval”, your IT department has to approve MairiePilot once: Settings → Sign-in setup has the link to send them.".to_string(),
         _ => format!("The provider refused the sign-in: {detail}"),
     }
 }
@@ -225,7 +225,7 @@ fn query_of(request_line: &str) -> HashMap<String, String> {
 
 fn page(heading: &str, text: &str) -> String {
     let body = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>LocalPilot</title></head><body style=\"font-family:-apple-system,Segoe UI,sans-serif;background:#000;color:#f5f5f7;display:grid;place-items:center;height:100vh;margin:0\"><div style=\"text-align:center\"><h1 style=\"font-weight:600\">{heading}</h1><p style=\"color:#a1a1a6\">{text}</p></div></body></html>"
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>MairiePilot</title></head><body style=\"font-family:-apple-system,Segoe UI,sans-serif;background:#000;color:#f5f5f7;display:grid;place-items:center;height:100vh;margin:0\"><div style=\"text-align:center\"><h1 style=\"font-weight:600\">{heading}</h1><p style=\"color:#a1a1a6\">{text}</p></div></body></html>"
     );
     format!("HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
 }
@@ -258,7 +258,7 @@ fn wait_for_code(listener: &TcpListener, state: &str, cancel: &AtomicBool) -> Re
         }
         if let Some(error) = query.get("error") {
             let detail = query.get("error_description").cloned().unwrap_or_else(|| error.clone());
-            let _ = browser.write_all(page("Sign-in was not completed", "You can close this window and try again in LocalPilot.").as_bytes());
+            let _ = browser.write_all(page("Sign-in was not completed", "You can close this window and try again in MairiePilot.").as_bytes());
             return Err(refusal(error, &detail));
         }
         // The state value proves this reply belongs to the sign-in we started.
@@ -267,7 +267,7 @@ fn wait_for_code(listener: &TcpListener, state: &str, cancel: &AtomicBool) -> Re
             continue;
         }
         if let Some(code) = query.get("code") {
-            let _ = browser.write_all(page("You are signed in", "You can close this window and return to LocalPilot.").as_bytes());
+            let _ = browser.write_all(page("You are signed in", "You can close this window and return to MairiePilot.").as_bytes());
             return Ok(code.clone());
         }
     }
@@ -401,7 +401,7 @@ pub fn api(provider: Provider, method: &str, url: &str, body: Option<&Value>, he
             let detail: Value = response.into_json().unwrap_or_default();
             let message = detail["error"]["message"].as_str().unwrap_or("no details given");
             Err(match code {
-                403 => format!("{} refused this action. Your organisation may need to approve LocalPilot first. ({message})", provider.label()),
+                403 => format!("{} refused this action. Your organisation may need to approve MairiePilot first. ({message})", provider.label()),
                 _ => format!("{} answered with an error: {message}", provider.label()),
             })
         }
@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn an_organisation_that_must_approve_the_app_is_explained() {
         let admin = refusal("access_denied", "AADSTS90094: The grant requires admin permission.");
-        assert!(admin.starts_with("Your organisation has to approve LocalPilot once"), "{admin}");
+        assert!(admin.starts_with("Your organisation has to approve MairiePilot once"), "{admin}");
         assert!(refusal("consent_required", "AADSTS65001: The user or administrator has not consented").starts_with("Your organisation"));
         assert!(refusal("invalid_request", "bad scope").starts_with("The provider refused the sign-in: bad scope"));
     }
